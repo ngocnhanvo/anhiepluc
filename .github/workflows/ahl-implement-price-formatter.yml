@@ -1,0 +1,110 @@
+name: AHL implement ANCO price alert formatter in Azure dev
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-implement-price-formatter.yml']
+permissions:
+  contents: read
+jobs:
+  implement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Add and verify UTF-16 JS formatter on Azure dev only
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import base64,os,pathlib,subprocess,tempfile
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def run(args,cwd=None,timeout=180):
+              p=subprocess.run(args,cwd=cwd,env=env,capture_output=True,text=True,timeout=timeout)
+              if p.returncode:raise RuntimeError('COMMAND_FAILED '+args[0]+' '+p.stderr[-500:])
+              return p.stdout.strip()
+          def git(*args,cwd=None):
+              return run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd)
+          js = r"""
+          //start AHL_ANCO_PriceAlertFormatter
+          // Used by both giaanco and lechgiaancoahl in MD_01_DDSDHJQGS.
+          // Red means missing/zero price or ANCO/AHL price mismatch. Display-only.
+          function AHL_ANCO_PriceAlertFormatter(cellvalue, options, rowObject) {
+              var row = rowObject || {};
+              var colName = options && options.colModel ? options.colModel.name : "";
+              function price(raw) {
+                  if (raw === null || raw === undefined || raw === "") return null;
+                  var n = Number(typeof raw === "string" ? raw.replace(/,/g, "").trim() : raw);
+                  return isFinite(n) ? n : null;
+              }
+              var ancoRaw = row.giaanco !== undefined ? row.giaanco : row.gianhap;
+              var anco = price(ancoRaw);
+              var ahl = price(row.giadoichieu);
+              var value = price(cellvalue);
+              var missingPrice = anco === null || ahl === null || anco <= 0 || ahl <= 0;
+              var mismatch = anco !== null && ahl !== null && Math.abs(anco - ahl) > 0.000001;
+              var hasBothPrices = ancoRaw !== undefined && row.giadoichieu !== undefined;
+              var isDiff = colName === "lechgiaancoahl";
+              var invalid = value === null || (isDiff ? value !== 0 : value <= 0);
+              var red = (hasBothPrices && (missingPrice || mismatch)) ||
+                        (isDiff && invalid) ||
+                        (!isDiff && (value === null || value <= 0));
+              var visible = value === null ? "Thiếu giá" : vnn_number(value, options);
+              return red ? '<span style="color:#d00;font-weight:bold" title="Giá thiếu, bằng 0 hoặc chênh lệch">' +
+                           visible + '</span>' : visible;
+          }
+          //end AHL_ANCO_PriceAlertFormatter
+          """.strip() + "\n"
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'source'
+              git('clone','--depth=1','--branch','dev','--quiet',
+                  'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              rel='eman_ver3/js/VNN_script/User_GridFormatter.js'
+              path=root/rel
+              original=path.read_bytes()
+              if original[:2]!=bytes([255,254]):raise RuntimeError('UNEXPECTED_FORMATTER_ENCODING')
+              originalText=original.decode('utf-16')
+              if 'function AHL_ANCO_PriceAlertFormatter(' in originalText:
+                  if js.strip() in originalText:
+                      print('FORMATTER_ALREADY_IMPLEMENTED=YES')
+                  else:raise RuntimeError('EXISTING_FORMATTER_REVIEW_REQUIRED')
+              else:
+                  marker="//Add function at here (don't remove this line, please)"
+                  if originalText.count(marker)!=1:raise RuntimeError('MISSING_CUSTOM_FORMATTER_INSERTION_MARKER')
+                  # Preserve the BOM, existing CRLF and every pre-existing character.
+                  text=originalText.replace(marker,marker+'\r\n\r\n'+js.replace('\n','\r\n'),1)
+                  path.write_bytes(text.encode('utf-16'))
+              run(['node','--check',str(path)],cwd=root)
+              snippet=path.read_bytes().decode('utf-16')
+              start=snippet.index('//start AHL_ANCO_PriceAlertFormatter')
+              end=snippet.index('//end AHL_ANCO_PriceAlertFormatter',start)+len('//end AHL_ANCO_PriceAlertFormatter')
+              check=pathlib.Path(td)/'formatter-tests.js'
+              check.write_text("""
+          const vm = require('vm'), assert = require('node:assert/strict');
+          const scope={vnn_number:(v)=>String(v)}; vm.createContext(scope);
+          vm.runInContext(SNIPPET,scope);
+          const f=scope.AHL_ANCO_PriceAlertFormatter;
+          const c=(name)=>({colModel:{name}});
+          assert.equal(f(100,c('giaanco'),{giaanco:100,giadoichieu:100}),'100');
+          assert.equal(f(0,c('lechgiaancoahl'),{giaanco:100,giadoichieu:100}),'0');
+          assert.match(f(110,c('giaanco'),{giaanco:110,giadoichieu:100}),/color:#d00/);
+          assert.match(f(10,c('lechgiaancoahl'),{giaanco:110,giadoichieu:100}),/color:#d00/);
+          assert.match(f(0,c('giaanco'),{giaanco:0,giadoichieu:100}),/color:#d00/);
+          assert.match(f(null,c('giaanco'),{giaanco:null,giadoichieu:100}),/Thiếu giá/);
+          assert.match(f(0,c('lechgiaancoahl'),{giaanco:0,giadoichieu:0}),/color:#d00/);
+          assert.match(f(55,c('giaanco'),{giaanco:55,giadoichieu:null}),/color:#d00/);
+          assert.equal(f(55,c('giaanco'),{giaanco:55}), '55');
+          console.log('FORMATTER_TESTS=PASS 9 assertions');
+          """.replace('SNIPPET',repr(snippet[start:end])),encoding='utf-8')
+              run(['node',str(check)],cwd=root)
+              print('JS_SYNTAX_CHECK=PASS')
+              git('add','--',rel,cwd=root)
+              files=git('diff','--cached','--name-only',cwd=root).splitlines()
+              if files and files != [rel]:raise RuntimeError('UNEXPECTED_FILE_CHANGE')
+              if files:
+                  git('-c','user.name=AHL Automation','-c','user.email=automation@users.noreply.github.com',
+                      'commit','-m','fix: declare AHL ANCO price alert formatter in shared grid formatter',cwd=root)
+                  git('push','origin','HEAD:refs/heads/dev',cwd=root)
+              print('AZURE_DEV_SHA='+git('rev-parse','HEAD',cwd=root))
+              print('CHANGED_FILES='+repr(files))
+              print('AZURE_MASTER_UNTOUCHED=YES WEB_CONFIG_UNTOUCHED=YES')
+          PY
