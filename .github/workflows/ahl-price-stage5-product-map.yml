@@ -1,0 +1,56 @@
+name: AHL stage5 imported product mapping verification
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage5-product-map.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Anonymized product ID mapping and source import projection
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,re,base64,subprocess,tempfile,pathlib
+          import pymssql
+          db=os.environ['DB_DATABASE']
+          if not re.search(r'31[.]10[.]26|test|clone|backup|copy',db,re.I):raise RuntimeError('REFUSE_NON_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:');port=1433
+          if ',' in host:
+              a,b=host.rsplit(',',1)
+              if b.isdigit():host,port=a,int(b)
+          c=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          try:
+              with c.cursor() as q:
+                  q.execute("""SELECT COUNT_BIG(*) AS total,
+                    SUM(CASE WHEN EXISTS(SELECT 1 FROM dbo.md_sanpham s WHERE s.ma_sanphamcu=d.md_sanpham_id) THEN 1 ELSE 0 END) AS matched_old_code,
+                    SUM(CASE WHEN EXISTS(SELECT 1 FROM dbo.md_sanpham s WHERE s.md_sanpham_id=d.md_sanpham_id) THEN 1 ELSE 0 END) AS matched_ahl_id,
+                    SUM(CASE WHEN EXISTS(SELECT 1 FROM dbo.md_sanpham s WHERE s.ma_sanpham=d.md_sanpham_id) THEN 1 ELSE 0 END) AS matched_ahl_code,
+                    MIN(LEN(d.md_sanpham_id)) AS min_length,MAX(LEN(d.md_sanpham_id)) AS max_length
+                    FROM dbo.c_dongdsdh d WHERE d.anco_check=1""")
+                  x=q.fetchone()
+                  print('ANCO_IMPORTED_MAPPING='+','.join(f'{k}={v}' for k,v in x.items()))
+              c.rollback()
+          finally:c.close()
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','feature/ahl-anco-price-compare-20261203','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=360)
+              if p.returncode:raise RuntimeError('AZURE_CLONE_FAILED')
+              f=root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx'
+              lines=f.read_text(encoding='utf-8-sig').splitlines()
+              for i in range(330,min(388,len(lines))):
+                  x=lines[i].strip()
+                  if not x or re.search(r'(?i)(password|secret|token|connectionstring|authorization)',x):continue
+                  print('IMPORT_SQL_LINE='+str(i+1)+':'+x[:230])
+              print('MAP_READONLY=COMPLETE')
+          PY
