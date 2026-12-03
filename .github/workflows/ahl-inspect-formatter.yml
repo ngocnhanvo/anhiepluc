@@ -27,7 +27,7 @@ jobs:
               f=base/'eman_ver3/js/VNN_script/User_GridFormatter.js'
               if not f.exists():raise RuntimeError('FORMATTER_FILE_MISSING')
               raw=f.read_bytes()
-              codec='utf-16' if raw.startswith((b'\\xff\\xfe',b'\\xfe\\xff')) else 'utf-8-sig'
+              codec='utf-16' if raw[:1]==bytes([255]) or raw[:1]==bytes([254]) else 'utf-8-sig'
               s=raw.decode(codec)
               print('FORMATTER_ENCODING='+codec)
               print('FORMATTER_BYTES='+str(len(s.encode())))
