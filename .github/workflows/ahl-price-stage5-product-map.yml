@@ -30,14 +30,16 @@ jobs:
           c=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=45,autocommit=False,as_dict=True)
           try:
               with c.cursor() as q:
-                  q.execute("""SELECT COUNT_BIG(*) AS total,
-                    SUM(CASE WHEN EXISTS(SELECT 1 FROM dbo.md_sanpham s WHERE s.ma_sanphamcu=d.md_sanpham_id) THEN 1 ELSE 0 END) AS matched_old_code,
-                    SUM(CASE WHEN EXISTS(SELECT 1 FROM dbo.md_sanpham s WHERE s.md_sanpham_id=d.md_sanpham_id) THEN 1 ELSE 0 END) AS matched_ahl_id,
-                    SUM(CASE WHEN EXISTS(SELECT 1 FROM dbo.md_sanpham s WHERE s.ma_sanpham=d.md_sanpham_id) THEN 1 ELSE 0 END) AS matched_ahl_code,
-                    MIN(LEN(d.md_sanpham_id)) AS min_length,MAX(LEN(d.md_sanpham_id)) AS max_length
-                    FROM dbo.c_dongdsdh d WHERE d.anco_check=1""")
-                  x=q.fetchone()
-                  print('ANCO_IMPORTED_MAPPING='+','.join(f'{k}={v}' for k,v in x.items()))
+                  q.execute("SELECT COUNT_BIG(*) AS n,MIN(LEN(md_sanpham_id)) AS minlen,MAX(LEN(md_sanpham_id)) AS maxlen FROM dbo.c_dongdsdh WHERE anco_check=1")
+                  print('IMPORT_SOURCE_ROWS='+str(q.fetchone()))
+                  predicates=[
+                    ('OLD_CODE',"s.ma_sanphamcu=d.md_sanpham_id"),
+                    ('AHL_ID',"s.md_sanpham_id=d.md_sanpham_id"),
+                    ('AHL_CODE',"s.ma_sanpham=d.md_sanpham_id")
+                  ]
+                  for label,pred in predicates:
+                      q.execute("SELECT COUNT_BIG(*) AS n FROM dbo.c_dongdsdh d WHERE d.anco_check=1 AND EXISTS(SELECT 1 FROM dbo.md_sanpham s WHERE "+pred+")")
+                      print('IMPORT_MAP_'+label+'='+str(q.fetchone()['n']))
               c.rollback()
           finally:c.close()
           env=os.environ.copy()
