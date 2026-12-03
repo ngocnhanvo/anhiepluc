@@ -1,0 +1,39 @@
+name: AHL locate xuatExcel generator source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-inspect-xuatexcel-generator.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - name: Find AHL export parameter generation in Azure dev source
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import base64,os,subprocess,tempfile,pathlib,re
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          with tempfile.TemporaryDirectory() as td:
+              p=pathlib.Path(td)/'src'
+              subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--depth=1','--branch','dev','--quiet','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(p)],check=True,env=env,capture_output=True)
+              hits=0
+              for f in p.rglob('*'):
+                  if not f.is_file() or f.stat().st_size>1500000 or any(part in ('.git','bin','obj') for part in f.parts):continue
+                  if f.suffix.lower() not in ('.cs','.aspx','.ashx','.ascx','.js','.sql','.py','.json','.config','.cshtml'):continue
+                  try:s=f.read_text(encoding='utf-8-sig')
+                  except:continue
+                  lines=s.splitlines()
+                  indices=[i for i,line in enumerate(lines) if re.search('xuatExcel|xuat_excel|xuatexcel',line,re.I)]
+                  if not indices:continue
+                  print('FILE='+str(f.relative_to(p))+' HITS='+str(len(indices)))
+                  for i in indices[:5]:
+                      print('LINE='+str(i+1)+' CONTEXT='+repr(' '.join(lines[max(0,i-2):min(len(lines),i+3)])[:850]))
+                  hits+=1
+                  if hits>=35:break
+              print('MATCHED_FILES='+str(hits))
+          PY
