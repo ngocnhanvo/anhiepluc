@@ -1,0 +1,100 @@
+name: AHL stage 2 patch price source on Azure feature branch
+on:
+  push:
+    paths:
+      - .github/workflows/ahl-price-stage2-feature.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Verify SQL clone and patch isolated Azure branch
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,re,base64,subprocess,tempfile,pathlib
+          import pymssql
+          db=os.environ['DB_DATABASE']
+          if not re.search(r'31[.]10[.]26|test|copy|backup|clone',db,re.I):
+              raise RuntimeError('REFUSE_NON_CLONE_DATABASE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:')
+          port=1433
+          if ',' in host:
+              a,b=host.rsplit(',',1)
+              if b.isdigit(): host,port=a,int(b)
+          c=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          try:
+              with c.cursor() as q:
+                  q.execute("""SELECT COUNT(*) AS n FROM dbo.md_doitackinhdoanh WHERE ma_dtkd=%s AND hoatdong=1""",('ANCOTRADING',))
+                  if q.fetchone()['n']!=1:raise RuntimeError('ANCOTRADING_CUSTOMER_NOT_UNIQUE')
+                  q.execute("""SELECT COUNT(*) AS n FROM dbo.md_banggia WHERE lienket_bg=%s AND tuychon='BANTP' AND banggiaban=1 AND hoatdong=1""",('ANCOTRADING',))
+                  if q.fetchone()['n']!=1:raise RuntimeError('ANCOTRADING_PRICE_LIST_NOT_UNIQUE')
+                  q.execute("""SELECT TOP (1) gp.md_sanpham_id
+                    FROM dbo.md_giasanpham gp
+                    JOIN dbo.md_phienbangia pb ON gp.md_phienbangia_id=pb.md_phienbangia_id
+                    JOIN dbo.md_banggia bg ON pb.md_banggia_id=bg.md_banggia_id
+                    WHERE bg.lienket_bg=%s AND bg.tuychon='BANTP' AND bg.hoatdong=1
+                    AND pb.hoatdong=1 AND pb.ngay_hieuluc<=GETDATE()
+                    AND gp.hoatdong=1 AND gp.gia>0 ORDER BY pb.ngay_hieuluc DESC""",('ANCOTRADING',))
+                  sample=q.fetchone()
+                  if not sample:raise RuntimeError('ANCOTRADING_SAMPLE_PRICE_NOT_FOUND')
+                  q.execute("SELECT dbo.GET_GiaBanSPtheoNgay(%s,%s,GETDATE()) AS price",(sample['md_sanpham_id'],'ANCOTRADING'))
+                  lookup=q.fetchone()['price']
+                  if lookup is None or lookup<=0:raise RuntimeError('ANCOTRADING_PRICE_LOOKUP_UNAVAILABLE')
+                  print('STAGE2_CLONE_PRICE_LOOKUP=PASS')
+              c.rollback()
+          finally:c.close()
+          token=os.environ['AZURE_DEVOPS_PAT']
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+token).encode()).decode()
+          def git(*args,cwd=None):
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=420)
+              if p.returncode:raise RuntimeError('AZURE_GIT_FAILED_'+str(args[0]))
+              return p.stdout.strip()
+          branch='feature/ahl-anco-price-compare-20261203'
+          url='https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc'
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'source'
+              git('clone','--quiet','--depth=1','--branch','master',url,str(root))
+              base=git('rev-parse','HEAD',cwd=root)
+              if base!='611b03943449c0396e75c830e9ac3e137cf5adda':raise RuntimeError('MASTER_CHANGED_REAUDIT_REQUIRED')
+              existing=git('ls-remote','--heads','origin','refs/heads/'+branch,cwd=root)
+              if existing:raise RuntimeError('FEATURE_BRANCH_EXISTS_REFUSE_OVERWRITE')
+              path=root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx'
+              raw=path.read_bytes()
+              old=b', ma_dtkd, dsdh1.ngaytao.Value.ToString'
+              new=b', "ANCOTRADING", dsdh1.ngaytao.Value.ToString'
+              if raw.count(old)!=1:raise RuntimeError('UNEXPECTED_PRICE_LOOKUP_SOURCE')
+              lines=raw.splitlines(keepends=True)
+              idx=[i for i,line in enumerate(lines) if old in line]
+              if len(idx)!=1 or b'var gdcStr' not in lines[idx[0]]:raise RuntimeError('NOT_GIADOICHIEU_LOOKUP')
+              original=lines[idx[0]]
+              newline=b'\r\n' if original.endswith(b'\r\n') else b'\n'
+              indentation=original[:len(original)-len(original.lstrip())]
+              comment=indentation+b'// AHL selling price for ANCO Trading; keep imported ANCO gianhap unchanged.'+newline
+              lines[idx[0]]=comment+original.replace(old,new)
+              modified=b''.join(lines)
+              if modified.count(new)!=1 or modified.count(old)!=0:raise RuntimeError('PRICE_PATCH_ASSERTION_FAILED')
+              path.write_bytes(modified)
+              git('checkout','-b',branch,cwd=root)
+              subprocess.run(['git','config','user.name','AHL price stage implementation'],cwd=root,check=True)
+              subprocess.run(['git','config','user.email','ahl-price-stage@users.noreply.github.com'],cwd=root,check=True)
+              subprocess.run(['git','add','--',str(path.relative_to(root))],cwd=root,check=True)
+              subprocess.run(['git','diff','--cached','--check'],cwd=root,check=True)
+              git('commit','-m','fix: use AHL ANCOTRADING selling list for imported order comparison',cwd=root)
+              sha=git('rev-parse','HEAD',cwd=root)
+              git('push','origin','HEAD:refs/heads/'+branch,cwd=root)
+              print('AZURE_FEATURE_BRANCH='+branch)
+              print('AZURE_FEATURE_COMMIT='+sha)
+              print('AZURE_MASTER_UNCHANGED='+base)
+              print('STAGE2_BACKEND_PRICE_SOURCE_PATCH=PASS')
+          PY
