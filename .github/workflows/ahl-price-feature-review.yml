@@ -1,0 +1,82 @@
+name: AHL stages2-4 feature static regression
+on:
+  push:
+    paths: [.github/workflows/ahl-price-feature-review.yml]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: python -m pip install -q tree-sitter tree-sitter-c-sharp
+      - name: Compare C-sharp grammar and entire branch diff against Azure master
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib,collections
+          from tree_sitter import Language,Parser
+          import tree_sitter_c_sharp
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,stderr=subprocess.PIPE,stdout=subprocess.PIPE,text=True,timeout=360)
+              if p.returncode:raise RuntimeError('GIT_'+str(args[0])+'_FAILED')
+              return p.stdout.strip()
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              git('clone','--quiet','--branch','feature/ahl-anco-price-compare-20261203','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              git('fetch','--quiet','origin','master',cwd=root)
+              master=git('rev-parse','FETCH_HEAD',cwd=root)
+              if master!='611b03943449c0396e75c830e9ac3e137cf5adda':
+                  raise RuntimeError('MASTER_CHANGED')
+              head=git('rev-parse','HEAD',cwd=root)
+              if head!='520d04b8cb3ed166fbe98414a6e95963a398c7c6':
+                  raise RuntimeError('FEATURE_CHANGED')
+              files=git('diff','--name-only',master,head,cwd=root).splitlines()
+              allowed={
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx',
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx',
+                'scripts/migrations/ahl-anco-price-grid-columns.sql'
+              }
+              if set(files)!=allowed:raise RuntimeError('UNEXPECTED_FEATURE_DIFF_FILES:'+str(files))
+              parser=Parser(Language(tree_sitter_c_sharp.language()))
+              def parse_errors(src):
+                  # Skip WebForms handler directive as it is not C#.
+                  if src.startswith(b'<%@'):
+                      src=src[src.find(b'\n')+1:]
+                  tree=parser.parse(src)
+                  problems=[]
+                  def visit(n):
+                      if n.type=='ERROR' or n.is_missing:
+                          problems.append((n.start_point.row,n.type))
+                          if len(problems)>20:return
+                      for child in n.children:
+                          if len(problems)>20:return
+                          visit(child)
+                  visit(tree.root_node)
+                  return problems
+              for rel in sorted(allowed):
+                  if not rel.endswith('.ashx'):continue
+                  original=subprocess.run(['git','show',master+':'+rel],cwd=root,capture_output=True,check=True).stdout
+                  modified=(root/rel).read_bytes()
+                  oldProblems=parse_errors(original)
+                  newProblems=parse_errors(modified)
+                  print('CSHARP_FILE='+rel+'; BASE_ERRORS='+str(len(oldProblems))+'; FEATURE_ERRORS='+str(len(newProblems)))
+                  if len(newProblems)>len(oldProblems):
+                      raise RuntimeError('NEW_CSHARP_SYNTAX_ERRORS:'+str(newProblems))
+                  if len(newProblems)!=0:
+                      print('CSHARP_PARSER_LEGACY_ERRORS='+str(newProblems[:5]))
+              a=(root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx').read_text(encoding='utf-8-sig')
+              b=(root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx').read_text(encoding='utf-8-sig')
+              assert 'dh.gianhap.GetValueOrDefault(0) <= 0' in a
+              assert 'dh.giadoichieu.GetValueOrDefault(0) <= 0' in a
+              assert '"ANCOTRADING", dsdh1.ngaytao.Value.ToString' in a
+              assert 'ANCO_PRICE_PREFLIGHT_V1' in b
+              assert 'sourcePrice <= 0' in b and 'ahlPrice <= 0' in b
+              assert b.index('ANCO_PRICE_PREFLIGHT_V1') < b.index('sql_insert +=')
+              assert 'WHERE ds.c_danhsachdathang_id=@orderId' in b
+              print('DIFF_SCOPE=PASS; FEATURE_SHA='+head)
+              print('C_SHARP_SYNTAX_REGRESSION=PASS')
+          PY
