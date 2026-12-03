@@ -37,7 +37,9 @@ jobs:
                   q.execute('SELECT DB_NAME() AS name')
                   if q.fetchone()['name'].lower()!=db.lower(): raise RuntimeError('WRONG_DB')
                   q.execute("SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.ad_column')")
-                  matches=[x['name'] for x in q.fetchall() if x['name'].lower().replace('_','')=='xuatexcel']
+                  cols=[x['name'] for x in q.fetchall()]
+                  print('AD_COLUMN_SCHEMA_FIELDS='+','.join(cols))
+                  matches=[x for x in cols if x.lower().replace('_','')=='xuatexcel']
                   if len(matches)!=1:raise RuntimeError('XUATEXCEL_METADATA_COLUMN_NOT_FOUND_OR_AMBIGUOUS')
                   flag=matches[0]
                   q.execute("""SELECT ma_column,index_cot FROM dbo.ad_column
