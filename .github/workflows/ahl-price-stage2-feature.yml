@@ -89,6 +89,8 @@ jobs:
               subprocess.run(['git','config','user.name','AHL price stage implementation'],cwd=root,check=True)
               subprocess.run(['git','config','user.email','ahl-price-stage@users.noreply.github.com'],cwd=root,check=True)
               subprocess.run(['git','add','--',str(path.relative_to(root))],cwd=root,check=True)
+              # Legacy WebForms file uses CRLF; preserve its line endings.
+              subprocess.run(['git','config','core.whitespace','cr-at-eol'],cwd=root,check=True)
               subprocess.run(['git','diff','--cached','--check'],cwd=root,check=True)
               git('commit','-m','fix: use AHL ANCOTRADING selling list for imported order comparison',cwd=root)
               sha=git('rev-parse','HEAD',cwd=root)
