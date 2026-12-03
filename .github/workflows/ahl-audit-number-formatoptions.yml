@@ -1,0 +1,50 @@
+name: AHL audit number formatoptions clone and dev source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-audit-number-formatoptions.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Inspect clone only
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os, pymssql
+          db=os.environ['DB_DATABASE']
+          if db.lower()!='emananhiepluc.31.10.26': raise RuntimeError('REFUSE_NON_TEST_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:'); port=1433
+          if ',' in host:
+            h,p=host.rsplit(',',1)
+            if p.isdigit(): host,port=h,int(p)
+          conn=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          try:
+            with conn.cursor() as q:
+              q.execute("SELECT DB_NAME() AS db")
+              if q.fetchone()['db'].lower()!=db.lower(): raise RuntimeError('WRONG_DB')
+              q.execute("""SELECT ma_column,formatter,formatoptions,mota,index_cot
+                FROM dbo.ad_column WHERE ma_module=%s AND ma_menu=%s
+                AND ma_column IN ('giadoichieu','giaanco','lechgiaancoahl') ORDER BY ma_column""",
+                ('MD_01_DDSDHJQGS','MN_01_DSDHJQGS'))
+              rows=q.fetchall()
+              for row in rows:print('PRICE_COLUMN='+repr(row))
+              print('PRICE_COLUMN_COUNT='+str(len(rows)))
+              q.execute("""SELECT count(*) AS n,SUM(CASE WHEN formatoptions IS NULL OR LTRIM(RTRIM(formatoptions))='' THEN 1 ELSE 0 END) AS blank
+                FROM dbo.ad_column WHERE formatter='vnn_number' AND hoatdong=1""")
+              print('ALL_ACTIVE_VNN_NUMBER='+repr(q.fetchone()))
+              q.execute("""SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH
+                FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA='dbo'
+                 AND TABLE_NAME='ad_column' AND COLUMN_NAME='formatoptions'""")
+              print('FORMATOPTIONS_SCHEMA='+repr(q.fetchall()))
+          finally:
+            conn.rollback();conn.close()
+          PY
