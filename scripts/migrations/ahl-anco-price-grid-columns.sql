@@ -18,10 +18,10 @@ BEGIN
     INSERT INTO dbo.ad_column
     (ad_column_id,ad_module_id,ma_menu,ma_module,ma_column,ten_column,
      fixed,index_cot,width,key_cot,hidden,formatter,align,label,editable,
-     important,sapxep,hoatdong)
+     important,editrules,sapxep,hoatdong)
     SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),ad_module_id,ma_menu,ma_module,
       N'giaanco',N'Giá ANCO',fixed,N'dsdh.gianhap',N'100',N'false',N'false',
-      N'AHL_ANCO_PriceAlertFormatter',N'right',N'Giá ANCO',N'false',N'false',
+      N'AHL_ANCO_PriceAlertFormatter',N'right',N'Giá ANCO',N'false',N'false',N'1',
       RIGHT(REPLICATE('0',10)+CONVERT(varchar(10),
         CONVERT(int,(SELECT MAX(sapxep) FROM dbo.ad_column
                      WHERE ma_module=N'MD_01_DDSDHJQGS'))+1),10),1
@@ -35,12 +35,12 @@ BEGIN
     INSERT INTO dbo.ad_column
     (ad_column_id,ad_module_id,ma_menu,ma_module,ma_column,ten_column,
      fixed,index_cot,width,key_cot,hidden,formatter,align,label,editable,
-     important,sapxep,hoatdong)
+     important,editrules,sapxep,hoatdong)
     SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),ad_module_id,ma_menu,ma_module,
       N'lechgiaancoahl',N'Chênh lệch ANCO - AHL',fixed,
       N'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)',N'135',
       N'false',N'false',N'AHL_ANCO_PriceAlertFormatter',N'right',N'Chênh lệch ANCO - AHL',
-      N'false',N'false',
+      N'false',N'false',N'1',
       RIGHT(REPLICATE('0',10)+CONVERT(varchar(10),
         CONVERT(int,(SELECT MAX(sapxep) FROM dbo.ad_column
                      WHERE ma_module=N'MD_01_DDSDHJQGS'))+1),10),1
