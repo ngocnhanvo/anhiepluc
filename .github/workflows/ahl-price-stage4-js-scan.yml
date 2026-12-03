@@ -1,0 +1,44 @@
+name: AHL stage4 visual warning integration scan
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage4-js-scan.yml]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Inspect price detail grid UI events without modifying source
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib,re
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','feature/ahl-anco-price-compare-20261203','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=360)
+              if p.returncode:raise RuntimeError('CLONE_FAILED')
+              file=root/'eman_ver3/js/Module_script/MD_00_DSDHJQGS.js'
+              ls=file.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+              terms=re.compile(r'(?i)(gridMD_01_DDSDHJQGS|gridComplete|loadComplete|onSelectRow|afterInsertRow|rowattr|setCell|setRowData|jqgrid|formatter|function .*DD|\\.css\\(|\\.addClass\\(|ondblClickRow)')
+              hits=[i for i,row in enumerate(ls) if terms.search(row)]
+              print('JS_LINES='+str(len(ls))+'; MATCH_COUNT='+str(len(hits)))
+              intervals=[]
+              for i in hits:
+                  a=max(0,i-5);b=min(len(ls),i+9)
+                  if intervals and a<=intervals[-1][1]:
+                      intervals[-1]=(intervals[-1][0],max(intervals[-1][1],b))
+                  else:intervals.append((a,b))
+              for a,b in intervals[:35]:
+                  print('JS_SNIPPET_START='+str(a+1))
+                  for i in range(a,b):
+                      row=ls[i].rstrip()
+                      if len(row)>320 or re.search(r'(?i)(password|secret|token|authorization)',row):continue
+                      row=re.sub(r"'[^']{50,}'|'[^']*https?://[^']*'","'REDACTED'",row)
+                      print(str(i+1)+': '+row[:250])
+                  print('JS_SNIPPET_END='+str(b))
+              print('JS_SCAN=COMPLETE')
+          PY
