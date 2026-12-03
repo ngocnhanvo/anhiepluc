@@ -47,8 +47,7 @@ jobs:
                   'if (dh.gianhap.GetValueOrDefault(0) <= 0)',
                   '{',
                   '    msgDetail += string.Format(@"<div style=\'color:red\'>Lỗi: Mã hàng ""{0}"" thiếu Giá ANCO hoặc Giá ANCO bằng 0.</div>", sp.ma_sanpham);',
-                  '}',
-                  ''
+                  '}'
               ]
               block=b''.join(indent+line.encode('utf-8')+newline for line in snippet)
               lines[idx]=block+original
