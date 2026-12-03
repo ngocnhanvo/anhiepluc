@@ -26,6 +26,17 @@ jobs:
               terms=re.compile(r'(?i)(gridMD_01_DDSDHJQGS|gridComplete|loadComplete|onSelectRow|afterInsertRow|rowattr|setCell|setRowData|jqgrid|formatter|css|addClass|ondblClickRow)')
               hits=[i for i,row in enumerate(ls) if terms.search(row)]
               print('JS_LINES='+str(len(ls))+'; MATCH_COUNT='+str(len(hits)))
+              print('JS_PREFIX_BEGIN')
+              for i,line in enumerate(ls[:75],1):
+                  if len(line)>300 or re.search(r'(?i)(password|secret|token|authorization)',line):continue
+                  print(str(i)+': '+line.rstrip()[:240])
+              print('JS_PREFIX_END')
+              print('JS_SUFFIX_BEGIN')
+              for i in range(max(0,len(ls)-45),len(ls)):
+                  line=ls[i]
+                  if len(line)>300 or re.search(r'(?i)(password|secret|token|authorization)',line):continue
+                  print(str(i+1)+': '+line.rstrip()[:240])
+              print('JS_SUFFIX_END')
               intervals=[]
               for i in hits:
                   a=max(0,i-5);b=min(len(ls),i+9)
