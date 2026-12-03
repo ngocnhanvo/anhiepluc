@@ -115,3 +115,38 @@ Yêu cầu mới **không cần mặc định tạo thêm cột vật lý DB** �
 4. Thiếu/0 giá phải được kiểm tra backend trước bước **Nhận hàng/triển khai**; chênh lệch hai giá chỉ cảnh báo, không chặn theo mô tả nghiệp vụ.
 5. Vì DB đang kiểm tra là clone, chưa được phép khẳng định bảng giá/record production hiện tại giống hoàn toàn clone.
 
+
+## 8. Stage 1 — Chốt nguồn giá theo dữ liệu clone (2026-12-03)
+
+**Trạng thái:** Giai đoạn 1 đã kiểm tra read-only trên UI, Azure master và DB clone. Không thay đổi chứng từ hoặc production.
+
+### UI mới xác minh
+
+Windows AI Bridge mở lại **Quản lý kinh doanh → Đơn hàng (Anco + Nexx)**, xác nhận \`gridMD_00_DSDHJQGS\` và \`gridMD_01_DDSDHJQGS\`. Schema detail vẫn là \`giadoichieu\` = Giá AHL, không có cột Giá ANCO; \`chenhlechgia\` hiển thị nhãn "Giá + Phí + CPĐG". Không sử dụng controlId/pageToken cũ.
+
+### DB clone và hàm SQL
+
+- DB cấu hình vẫn là clone \`emanAnHiepLuc.31.10.26\`; workflow từ chối chạy nếu chuyển sang DB khác clone.
+- Tổng số dòng \`c_dongdsdh\`: **11.728**; \`gianhap\` bằng 0/NULL: **0**; \`giadoichieu\` bằng 0: **2**; cả hai giá dương khác nhau: **2.234**; bằng nhau: **9.492**. Đây là phân bố toàn bộ dòng, không phải xác nhận nguồn giá đã đúng.
+- \`md_doitackinhdoanh.ma_dtkd = 'ANCOTRADING'\` đúng 1 khách hàng hoạt động. \`md_banggia.lienket_bg = 'ANCOTRADING'\` có đúng **1** bảng bán thành phẩm AHL (\`tuychon='BANTP'\`, \`banggiaban=1\`, \`hoatdong=1\`), gồm **3** phiên bảng giá đang hoạt động và **40.462** dòng giá đang hoạt động tại thời điểm kiểm tra.
+- Không suy diễn từ tên có chữ ANCO: đối tác \`ANNAM\` cũng có bảng giá BANTP riêng, và \`NCC002\` có bảng BANVT; phải dùng **mã chính xác \`ANCOTRADING\`**.
+- UDF \`dbo.GET_GiaBanSPtheoNgay(@sp,@kh,@ngay)\` đọc \`md_giasanpham\` → \`md_phienbangia\` → \`md_banggia\` AHL, điều kiện \`bg.lienket_bg=@kh\`, \`pb.ngay_hieuluc<=@ngay\`, \`pb.hoatdong=1\`; nếu mã SP có độ dài dưới 32, UDF quy đổi mã thành ID. Không dùng các bảng \`*_ancotrading\` để tính Giá AHL.
+
+### Source Azure master hiện hành
+
+Master SHA \`611b03943449c0396e75c830e9ac3e137cf5adda\`.
+
+- \`API_GuiNhanDonHang.ashx\`, \`NhanDonHang\`, dòng 223–226: tiếp nhận và lưu giá nguồn \`gianhap\`, \`giachuan\`, \`phi\`, \`phidg\` từ payload ANCO.
+- \`JQGridMD_00_TatCaDonHangModify.ashx\`, dòng 347 và 373–400: lấy \`dddsh.gianhap\` từ SQL ANCO và chèn dữ liệu sang AHL.
+- \`JQGridMD_00_DSDHJQGSModify.ashx\`, \`CA01DSAncotrading_MD00DSDHJQGS\`, dòng 696: lấy \`ma_dtkd\` từ **đối tác trên đơn**; dòng 726–727: gọi \`GET_GiaBanSPtheoNgay\` để điền \`giadoichieu\` theo mã này, không phải mã \`ANCOTRADING\`. Dòng 728–734 phát hiện giá AHL <=0 và tạo cảnh báo; dòng 746 tính \`chenhlechgia = gianhap - giadoichieu\`.
+- \`JQGridMD_01_DDSDHTNJQGSModify.ashx\`: đơn **tự nhập** dùng \`getGiaBanSP\`, tính \`gianhap = giadoichieu + phi\`; đây là luồng khác, không được thay đổi hàng loạt.
+- Gốc sai phạm vi của Giá AHL: luồng nhận đơn ANCO đang tra theo mã đối tác đơn hàng thay vì bảng bán AHL cho chính đối tác \`ANCOTRADING\`.
+
+### Cổng kiểm soát triển khai
+
+- **Giai đoạn 2:** chỉ sửa lookup \`giadoichieu\` của luồng đơn ANCO sang mã \`ANCOTRADING\` ở nhánh Azure feature; giữ \`gianhap\`, \`giachuan\` và cách tính tiền. Xác nhận UDF trả được giá dương ở clone trước commit.
+- **Giai đoạn 3:** trước khi nhận đơn/hiệu lực, kiểm tra toàn bộ dòng thiếu/0 ở hai giá; nếu phát hiện lỗi phải rollback toàn bộ; giá lệch chỉ cảnh báo.
+- **Giai đoạn 4:** thêm Giá ANCO dựa trên \`gianhap\` ở grid detail và cột chênh lệch riêng, không đổi ý nghĩa "Giá + Phí + CPĐG".
+- **Giai đoạn 5:** kiểm thử clone, UI thật, trường hợp lỗi và báo cáo doanh thu/công nợ; chỉ deploy/merge production khi đạt nghiệm thu.
+
+**Chưa thực hiện:** thay đổi dữ liệu clone, kiểm thử hành vi Nhận hàng trên clone, thử trực tiếp một phiếu cụ thể có dữ liệu từ ANCO sang. Giá nguồn nhập từ ANCO đã được xác nhận bằng code tiếp nhận + copy, nhưng cần kiểm chứng round-trip bằng dữ liệu phiếu trước nghiệm thu cuối cùng.
