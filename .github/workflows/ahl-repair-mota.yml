@@ -1,0 +1,106 @@
+name: AHL repair price grid mota SQL and Azure dev migration
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-repair-mota.yml']
+permissions:
+  contents: read
+jobs:
+  repair-clone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Repair and verify clone only
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os,pymssql
+          db=os.environ['DB_DATABASE']
+          if db.lower()!='emananhiepluc.31.10.26':raise RuntimeError('REFUSE_NON_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:');port=1433
+          if ',' in host:
+              h,p=host.rsplit(',',1)
+              if p.isdigit():host,port=h,int(p)
+          expected={
+            'giaanco':('dsdh.gianhap','dsdh.gianhap'),
+            'lechgiaancoahl':('ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)','ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)')}
+          conn=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,
+                                login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          try:
+              with conn.cursor() as q:
+                  q.execute('SELECT DB_NAME() AS n')
+                  if q.fetchone()['n'].lower()!=db.lower():raise RuntimeError('WRONG_DB')
+                  q.execute("""SELECT ma_column,index_cot,mota,editrules FROM dbo.ad_column
+                    WHERE ma_menu=%s AND ma_module=%s AND ma_column IN (%s,%s)""",
+                    ('MN_01_DSDHJQGS','MD_01_DDSDHJQGS','giaanco','lechgiaancoahl'))
+                  rows=q.fetchall()
+                  if len(rows)!=2 or set(r['ma_column'] for r in rows)!=set(expected):raise RuntimeError('MISSING_OR_DUPLICATE_COLUMNS')
+                  for r in rows:
+                      k=r['ma_column'];index,mota=expected[k]
+                      if r['index_cot'].strip().lower()!=index.lower() or str(r['editrules'])!='1':
+                          raise RuntimeError('OTHER_METADATA_MISMATCH_'+k)
+                      if r['mota'] is not None and r['mota'].strip() and r['mota'].strip().lower()!=mota.lower():
+                          raise RuntimeError('EXISTING_NONEMPTY_MOTA_DIFFERS_'+k)
+                  for k,(_,mota) in expected.items():
+                      q.execute("""UPDATE dbo.ad_column SET mota=%s WHERE ma_menu=%s AND ma_module=%s
+                        AND ma_column=%s AND (mota IS NULL OR LTRIM(RTRIM(mota))='')""",
+                        (mota,'MN_01_DSDHJQGS','MD_01_DDSDHJQGS',k))
+                  q.execute("""SELECT ma_column,index_cot,mota,editrules FROM dbo.ad_column
+                    WHERE ma_menu=%s AND ma_module=%s AND ma_column IN (%s,%s)""",
+                    ('MN_01_DSDHJQGS','MD_01_DDSDHJQGS','giaanco','lechgiaancoahl'))
+                  after=q.fetchall()
+                  if len(after)!=2 or any(r['mota'].strip().lower()!=expected[r['ma_column']][1].lower() for r in after):
+                      raise RuntimeError('MOTA_VERIFY_FAILED')
+                  conn.commit()
+                  print('AHL_MOTA_CLONE_FIX=PASS; ROWS=2; VALUES_VERIFIED=YES; OTHER_COLUMNS_UNTOUCHED=YES')
+          finally:
+              conn.rollback()
+              conn.close()
+          PY
+  sync-azure-dev:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy verified migration to Azure dev only
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,subprocess,base64,tempfile,pathlib
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+              proc=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],
+                cwd=cwd,env=env,capture_output=True,text=True,timeout=250)
+              if proc.returncode:raise RuntimeError('GIT_FAILED_'+args[0]+': '+proc.stderr[-350:])
+              return proc.stdout.strip()
+          relative='scripts/migrations/ahl-anco-price-grid-columns.sql'
+          source=pathlib.Path(relative).read_bytes()
+          if source.count(b'important,editrules,mota,sapxep,hoatdong')!=2 or source.count(b'UPDATE dbo.ad_column SET mota')!=2:
+              raise RuntimeError('MIGRATION_SOURCE_UNEXPECTED')
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              git('clone','--depth=1','--branch','dev','--quiet',
+                'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              f=root/relative
+              if not f.exists():raise RuntimeError('DEV_MIGRATION_FILE_MISSING')
+              if f.read_bytes()==source:
+                  print('AZURE_DEV_MOTA_ALREADY_IN_SYNC=YES')
+              else:
+                  f.write_bytes(source)
+                  git('add','--',relative,cwd=root)
+                  changed=git('diff','--cached','--name-only',cwd=root).splitlines()
+                  if changed!=[relative]:raise RuntimeError('EXTRA_FILES_CHANGED')
+                  git('-c','user.name=AHL Automation','-c','user.email=automation@users.noreply.github.com',
+                    'commit','-m','fix: include mota SQL select expressions for ANCO comparison columns',cwd=root)
+                  git('push','origin','HEAD:refs/heads/dev',cwd=root)
+                  print('AZURE_DEV_MOTA_MIGRATION=PASS')
+              print('AZURE_DEV_HEAD='+git('rev-parse','HEAD',cwd=root))
+              print('AZURE_MASTER_UNTOUCHED=YES; WEB_CONFIG_UNTOUCHED=YES')
+          PY
