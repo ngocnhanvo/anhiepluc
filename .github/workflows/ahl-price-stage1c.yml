@@ -1,0 +1,72 @@
+name: AHL price stage 1c resolve price-list identity
+on:
+  push:
+    paths:
+      - .github/workflows/ahl-price-stage1c.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Read-only ANCO price list key resolution
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+        run: |
+          python - <<'PY'
+          import os,re,collections
+          import pymssql
+          db=os.environ['DB_DATABASE']
+          if not re.search(r'31[.]10[.]26|test|backup|copy|clone',db,re.I):raise RuntimeError('REFUSE_NON_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:')
+          port=1433
+          if ',' in host:
+              h,p=host.rsplit(',',1)
+              if p.isdigit():host,port=h,int(p)
+          c=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          try:
+              with c.cursor() as q:
+                  q.execute("""SELECT COUNT(*) AS n,
+                    SUM(CASE WHEN UPPER(ISNULL(tuychon,''))='BANTP' THEN 1 ELSE 0 END) AS bantp,
+                    SUM(CASE WHEN banggiaban=1 THEN 1 ELSE 0 END) AS selling,
+                    SUM(CASE WHEN hoatdong=1 THEN 1 ELSE 0 END) AS active
+                    FROM dbo.md_banggia
+                    WHERE UPPER(ISNULL(lienket_bg,'')) LIKE '%ANCO%'
+                    OR UPPER(ISNULL(ten_banggia,'')) LIKE '%ANCO%'""")
+                  print('AHL_LISTS_MATCHING_ANCO='+','.join(f'{k}={v}' for k,v in q.fetchone().items()))
+                  q.execute("""SELECT COUNT(*) AS n FROM dbo.md_banggia b
+                    JOIN dbo.md_doitackinhdoanh d ON (b.lienket_bg=d.ma_dtkd OR b.lienket_bg=d.md_doitackinhdoanh_id)
+                    WHERE (UPPER(d.ma_dtkd) LIKE '%ANCO%' OR UPPER(d.ten_dtkd) LIKE '%ANCO%')
+                    AND b.hoatdong=1 AND b.tuychon='BANTP' """)
+                  print('AHL_PRICE_LISTS_LINKED_TO_ANCO_CUSTOMER='+str(q.fetchone()['n']))
+                  q.execute("""SELECT COUNT(*) AS n FROM dbo.md_banggia b
+                    JOIN dbo.md_doitackinhdoanh d ON d.md_banggia_id=b.md_banggia_id
+                    WHERE (UPPER(d.ma_dtkd) LIKE '%ANCO%' OR UPPER(d.ten_dtkd) LIKE '%ANCO%')
+                    AND b.hoatdong=1 AND b.tuychon='BANTP'""")
+                  print('AHL_PRICE_LISTS_DIRECT_ANCO_RELATION='+str(q.fetchone()['n']))
+                  q.execute("""SELECT b.tuychon,b.banggiaban,b.hoatdong,
+                    COUNT(*) AS n FROM dbo.md_banggia b
+                    WHERE b.lienket_bg IS NOT NULL AND b.lienket_bg<>''
+                    GROUP BY b.tuychon,b.banggiaban,b.hoatdong""")
+                  for row in q.fetchall()[:20]:print('PRICE_LIST_TYPES='+','.join(f'{k}={v}' for k,v in row.items()))
+                  q.execute("""SELECT OBJECT_DEFINITION(OBJECT_ID('dbo.GET_GiaBanSPtheoNgay')) AS def""")
+                  item=q.fetchone()
+                  if not item or not item['def']:print('LOOKUP_FUNCTION=NOT_FOUND')
+                  else:
+                      lines=item['def'].splitlines()
+                      print('LOOKUP_FUNCTION=FOUND; LINES='+str(len(lines)))
+                      for i,line in enumerate(lines,1):
+                          if not re.search(r'(?i)(SELECT|JOIN|FROM|WHERE|ORDER BY|md_banggia|md_giasanpham|tuychon|lienket_bg|khach|ngay_hieuluc|GET_?)',line):continue
+                          if re.search(r'(?i)(password|secret|token|connectionstring|authorization)',line):continue
+                          line=re.sub(r"'[^']*'", "'LITERAL'",line)
+                          print('FUNCTION_LINE='+str(i)+':'+line.strip()[:260])
+                  print('STAGE1C_READONLY=COMPLETE')
+              c.rollback()
+          finally:c.close()
+          PY
