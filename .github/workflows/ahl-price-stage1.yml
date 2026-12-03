@@ -1,0 +1,93 @@
+name: AHL order-price stage 1 read-only
+on:
+  push:
+    paths:
+      - .github/workflows/ahl-price-stage1.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Inspect SQL clone and current source
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,re,base64,subprocess,tempfile,pathlib,collections
+          import pymssql
+          db=os.environ['DB_DATABASE']
+          if not re.search(r'31[.]10[.]26|backup|test|clone|copy',db,re.I):
+              raise RuntimeError('REFUSE_NON_CLONE_DATABASE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:')
+          port=1433
+          if ',' in host:
+              a,b=host.rsplit(',',1)
+              if b.isdigit(): host,port=a,int(b)
+          con=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=40,autocommit=False,as_dict=True)
+          try:
+              with con.cursor() as cur:
+                  cur.execute("SELECT DB_NAME() AS dbname")
+                  if cur.fetchone()['dbname'].lower()!=db.lower():raise RuntimeError('DB_MISMATCH')
+                  print('CLONE_DB_VERIFIED=YES')
+                  targets=('c_dongdsdh','c_donhang','md_banggia','md_phienbangia','md_giasanpham','md_doitackinhdoanh','md_banggia_ancotrading','md_phienbangia_ancotrading','md_giasanpham_ancotrading')
+                  placeholders=','.join(['%s']*len(targets))
+                  cur.execute('SELECT t.name AS t,c.name AS c,ty.name AS ty FROM sys.tables t JOIN sys.columns c ON c.object_id=t.object_id JOIN sys.types ty ON ty.user_type_id=c.user_type_id WHERE t.name IN ('+placeholders+') ORDER BY t.name,c.column_id',targets)
+                  cols=collections.defaultdict(list)
+                  for x in cur.fetchall():cols[x['t']].append((x['c'],x['ty']))
+                  for t in targets:print('COLS '+t+' '+', '.join(a+':'+b for a,b in cols.get(t,[]))[:2800])
+                  cur.execute("SELECT t.name AS t,c.name AS c FROM sys.tables t JOIN sys.columns c ON c.object_id=t.object_id WHERE (t.name LIKE '%banggia%' OR t.name LIKE '%doitackinhdoanh%') AND (c.name LIKE '%dtkd%' OR c.name LIKE '%khach%' OR c.name LIKE '%banggia%' OR c.name LIKE '%giaban%') ORDER BY t.name")
+                  links=collections.defaultdict(list)
+                  for x in cur.fetchall():links[x['t']].append(x['c'])
+                  for t,cs in links.items():print('PRICE_CUSTOMER_RELATION '+t+':'+','.join(cs))
+                  required={'gianhap','giachuan','giadoichieu','chenhlechgia'}
+                  detail={c for c,_ in cols.get('c_dongdsdh',[])}
+                  if not required.issubset(detail):raise RuntimeError('ORDER_DETAIL_MISSING_PRICE_COLUMNS')
+                  cur.execute("""SELECT COUNT_BIG(*) AS total,
+                    SUM(CASE WHEN gianhap IS NULL THEN 1 ELSE 0 END) AS anco_null,
+                    SUM(CASE WHEN gianhap=0 THEN 1 ELSE 0 END) AS anco_zero,
+                    SUM(CASE WHEN giadoichieu IS NULL THEN 1 ELSE 0 END) AS ahl_null,
+                    SUM(CASE WHEN giadoichieu=0 THEN 1 ELSE 0 END) AS ahl_zero,
+                    SUM(CASE WHEN gianhap>0 AND giadoichieu>0 AND ABS(gianhap-giadoichieu)>0.0001 THEN 1 ELSE 0 END) AS prices_different,
+                    SUM(CASE WHEN gianhap>0 AND giadoichieu>0 AND ABS(gianhap-giadoichieu)<=0.0001 THEN 1 ELSE 0 END) AS prices_equal
+                    FROM dbo.c_dongdsdh""")
+                  row=cur.fetchone()
+                  print('PRICE_DISTRIBUTION='+','.join(str(k)+'='+str(v) for k,v in row.items()))
+              con.rollback()
+          finally:con.close()
+          token=os.environ['AZURE_DEVOPS_PAT']
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+token).encode()).decode()
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','master','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=360)
+              if p.returncode:raise RuntimeError('AZURE_CLONE_FAILED')
+              print('AZURE_MASTER_SHA='+subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip())
+              scan={
+                'eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx':['gianhap','giachuan','giadoichieu','getGiaBanSP'],
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx':['gianhap','giachuan','giadoichieu','connectString_Anco'],
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx':['giadoichieu','getGiaBanSP','chenhlechgia','gianhap'],
+                'eman_ver3/Controller/JQGridModify/JQGridMD_01_DDSDHTNJQGSModify.ashx':['getGiaBanSP','giadoichieu','gianhap'],
+              }
+              for path,terms in scan.items():
+                  f=root/path
+                  if not f.is_file():print('SOURCE_MISSING='+path);continue
+                  lines=f.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+                  print('SOURCE='+path+'; LINES='+str(len(lines)))
+                  for term in terms:
+                      hits=[i for i,line in enumerate(lines,1) if term.lower() in line.lower()]
+                      print('  TERM='+term+'; HIT_LINES='+','.join(map(str,hits[:18])))
+                      for i in hits[:5]:
+                          line=lines[i-1]
+                          if any(x in line.lower() for x in ('password','privatekey','connectionstring','token','apikey','authorization')):continue
+                          ops=[x for x in ('getGiaBanSP','gianhap','giachuan','giadoichieu','chenhlechgia','md_banggia','md_giasanpham','FirstOrDefault','SaveChanges') if x.lower() in line.lower()]
+                          print('    LINE='+str(i)+'; OP_TOKENS='+','.join(ops)+'; ASSIGN='+str('=' in line)+'; CONDITIONAL='+str('if' in line.lower()))
+              print('STAGE1_READ_ONLY=COMPLETE')
+          PY
