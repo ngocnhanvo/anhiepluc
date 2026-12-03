@@ -1,0 +1,43 @@
+name: AHL inspect user grid formatter in Azure dev
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-inspect-formatter.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Inspect formatter file and existing registrations
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import subprocess,tempfile,pathlib,base64,os,re
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          with tempfile.TemporaryDirectory() as d:
+              base=pathlib.Path(d)/'source'
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--depth=1','--branch','dev','--quiet',
+                'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(base)],env=env,text=True,capture_output=True)
+              if p.returncode:raise RuntimeError('AZURE_DEV_CLONE_FAILED')
+              print('DEV_SHA='+subprocess.check_output(['git','rev-parse','HEAD'],cwd=base,text=True).strip())
+              f=base/'eman_ver3/js/VNN_script/User_GridFormatter.js'
+              if not f.exists():raise RuntimeError('FORMATTER_FILE_MISSING')
+              s=f.read_text(encoding='utf-8-sig')
+              print('FORMATTER_BYTES='+str(len(s.encode())))
+              print('FORMATTER_HEAD='+repr(s[:10000]))
+              print('FORMATTER_TAIL='+repr(s[-11000:]))
+              print('EXISTING_TARGET='+str('AHL_ANCO_PriceAlertFormatter' in s))
+              for q in ['AHL_ANCO_PriceAlertFormatter','User_GridFormatter.js','vnn_number']:
+                  hits=[]
+                  for ff in base.rglob('*'):
+                      if ff.is_file() and ff.suffix.lower() in ('.aspx','.ascx','.js','.cs','.ashx') and ff.stat().st_size<800000:
+                          try:txt=ff.read_text(encoding='utf-8-sig')
+                          except:continue
+                          if q in txt:hits.append(str(ff.relative_to(base)))
+                          if len(hits)>=12:break
+                  print('REF_'+q+'='+repr(hits))
+          PY
