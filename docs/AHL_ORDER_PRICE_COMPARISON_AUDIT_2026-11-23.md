@@ -192,3 +192,28 @@ Master SHA \`611b03943449c0396e75c830e9ac3e137cf5adda\`.
 3. Tô đỏ chênh lệch/thiếu giá ở jqGrid detail; đảm bảo khác giá dương vẫn nhận được.
 4. Regression báo cáo/công nợ/giá nhập và các đơn tự nhập; kế hoạch rollback.
 5. Tuyệt đối không merge Azure `master` hoặc ghi DB production trước khi nghiệm thu.
+
+
+## 11. Stage 3–4 corrected implementation and stage 5 test status — 2026-12-03
+
+**Azure feature HEAD:** `5caebcbb8f3925cd2fd971b11ec4d91fe6e179b7`, branch `feature/ahl-anco-price-compare-20261203`; Azure `master` unchanged and **production not deployed**.
+
+### Correction to incoming product lookup
+
+- Clone has **11.429** imported ANCO rows with 32-character `c_dongdsdh.md_sanpham_id`; **11.429/11.429** match AHL `md_sanpham.md_sanpham_id`, **0** match `ma_sanphamcu` and **0** match `ma_sanpham` directly because these are stored as IDs.
+- Existing import `JQGridMD_00_TatCaDonHangModify.ashx` (original source lines near 388 and 463) reads ANCO `md_sanpham.ma_sanpham` then resolves it to AHL ID by `WHERE ma_sanpham = N'...'` when importing.
+- **Important correction:** Earlier preflight on feature initially used `s.ma_sanphamcu == sourceCode` and was wrong. Azure commit `5caebcbb8f3925cd2fd971b11ec4d91fe6e179b7` changes to `s.ma_sanpham == sourceCode`, matching the original import logic. Static test validates this correction. Never use the earlier feature commit as deployment target.
+- The preflight evaluates all selected ANCO rows **before any order insert/trigger operation**, checks source `gianhap > 0` and AHL selling-price UDF `ANCOTRADING > 0`, and returns the offending product codes if invalid.
+
+### New comparison-column warnings
+
+- Azure commit `522b1145e02baeef1806fe9cff19343f0697d742`: `MD_00_DSDHJQGS.js` adds `AHL_ANCO_PriceAlertFormatter`, preserving UTF-16 source encoding.
+- `scripts/migrations/ahl-anco-price-grid-columns.sql` now configures this formatter only for **Giá ANCO** (`giaanco`) and **Chênh lệch ANCO - AHL** (`lechgiaancoahl`). The existing `chenhlechgia`/Giá + Phí + CPĐG field is not modified.
+- Node JavaScript syntax check and six formatter cases (equal, nonzero mismatch, source price 0, AHL price 0, nonzero computed diff, zero diff) **PASS**; only newly introduced grid cells are affected.
+- SQL clone idempotency test run `47109331095` **PASS**, applying metadata twice in a transaction then rolling back; no persistent change to clone.
+
+### Release gate
+
+- C# grammar/diff check for previous feature revision passed (GHA `47108317305`); final SHA `5caebcb...` has a separate review workflow.
+- **Still not runtime-verified:** loading the formatter through AHL's metadata-driven jqGrid on test UI; server-side receive and deploy end-to-end on clone/test; regression of ANCO source SQL, currency, BOM, reports, and rollback.
+- Production rollout only after these checks pass, with deploy/rollback scripts. This checkpoint is not an authorization to merge to Azure master or write production DB.
