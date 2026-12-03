@@ -21,7 +21,7 @@ BEGIN
      important,sapxep,hoatdong)
     SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),ad_module_id,ma_menu,ma_module,
       N'giaanco',N'Giá ANCO',fixed,N'dsdh.gianhap',N'100',N'false',N'false',
-      N'vnn_number',N'right',N'Giá ANCO',N'false',N'false',
+      N'AHL_ANCO_PriceAlertFormatter',N'right',N'Giá ANCO',N'false',N'false',
       RIGHT(REPLICATE('0',10)+CONVERT(varchar(10),
         CONVERT(int,(SELECT MAX(sapxep) FROM dbo.ad_column
                      WHERE ma_module=N'MD_01_DDSDHJQGS'))+1),10),1
@@ -39,7 +39,7 @@ BEGIN
     SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),ad_module_id,ma_menu,ma_module,
       N'lechgiaancoahl',N'Chênh lệch ANCO - AHL',fixed,
       N'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)',N'135',
-      N'false',N'false',N'vnn_number',N'right',N'Chênh lệch ANCO - AHL',
+      N'false',N'false',N'AHL_ANCO_PriceAlertFormatter',N'right',N'Chênh lệch ANCO - AHL',
       N'false',N'false',
       RIGHT(REPLICATE('0',10)+CONVERT(varchar(10),
         CONVERT(int,(SELECT MAX(sapxep) FROM dbo.ad_column
