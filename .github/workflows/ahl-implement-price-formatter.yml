@@ -73,7 +73,9 @@ jobs:
                   # Preserve the BOM, existing CRLF and every pre-existing character.
                   text=originalText.replace(marker,marker+'\r\n\r\n'+js.replace('\n','\r\n'),1)
                   path.write_bytes(text.encode('utf-16'))
-              run(['node','--check',str(path)],cwd=root)
+              syntax=pathlib.Path(td)/'User_GridFormatter.utf8.js'
+              syntax.write_text(path.read_bytes().decode('utf-16'),encoding='utf-8')
+              run(['node','--check',str(syntax)],cwd=root)
               snippet=path.read_bytes().decode('utf-16')
               start=snippet.index('//start AHL_ANCO_PriceAlertFormatter')
               end=snippet.index('//end AHL_ANCO_PriceAlertFormatter',start)+len('//end AHL_ANCO_PriceAlertFormatter')
