@@ -1,0 +1,73 @@
+name: AHL stage 3 guard missing ANCO price on Azure feature
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage3-guard.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Add server-side missing ANCO price validation to existing rollback path
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=420)
+              if p.returncode:raise RuntimeError('AZURE_GIT_FAILED_'+str(args[0]))
+              return p.stdout.strip()
+          branch='feature/ahl-anco-price-compare-20261203'
+          url='https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc'
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              git('clone','--quiet','--depth=1','--branch',branch,url,str(root))
+              parent=git('rev-parse','HEAD',cwd=root)
+              if parent!='8f9b302123908ba1e5747fd07dd795991a5eb08b':raise RuntimeError('STAGE2_COMMIT_CHANGED')
+              path=root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx'
+              raw=path.read_bytes()
+              if b'"ANCOTRADING", dsdh1.ngaytao.Value.ToString' not in raw:raise RuntimeError('MISSING_STAGE2_PRICE_SOURCE')
+              lines=raw.splitlines(keepends=True)
+              matches=[i for i,l in enumerate(lines) if b'var pdcStr = string.Format' in l]
+              if len(matches)!=1:raise RuntimeError('NOT_EXACTLY_ONE_PRICE_VALIDATION_POINT')
+              idx=matches[0]
+              check=b'if(dh.giadoichieu.GetValueOrDefault(0) <= 0)'
+              if not any(check in l for l in lines[max(0,idx-25):idx]):raise RuntimeError('AHL_PRICE_GUARD_MISSING')
+              if any(b'gianhap.GetValueOrDefault(0) <= 0' in l for l in lines[max(0,idx-30):idx]):raise RuntimeError('ANCO_PRICE_GUARD_ALREADY_EXISTS')
+              original=lines[idx]
+              newline=b'\r\n' if original.endswith(b'\r\n') else b'\n'
+              indent=original[:len(original)-len(original.lstrip())]
+              snippet=[
+                  '// Imported ANCO price is mandatory; missing price aborts the whole order transaction.',
+                  'if (dh.gianhap.GetValueOrDefault(0) <= 0)',
+                  '{',
+                  '    msgDetail += string.Format(@"<div style=\'color:red\'>Lỗi: Mã hàng ""{0}"" thiếu Giá ANCO hoặc Giá ANCO bằng 0.</div>", sp.ma_sanpham);',
+                  '}',
+                  ''
+              ]
+              block=b''.join(indent+line.encode('utf-8')+newline for line in snippet)
+              lines[idx]=block+original
+              out=b''.join(lines)
+              if out.count(b'dh.gianhap.GetValueOrDefault(0) <= 0')!=1:raise RuntimeError('GUARD_ASSERTION_FAILED')
+              if not (out.index(b'if (dh.gianhap.GetValueOrDefault(0) <= 0)') < out.index(b'var pdcStr = string.Format') < out.index(b'transaction.Rollback();')):
+                  raise RuntimeError('GUARD_ORDER_ASSERTION_FAILED')
+              path.write_bytes(out)
+              git('config','user.name','AHL price stage implementation',cwd=root)
+              git('config','user.email','ahl-price-stage@users.noreply.github.com',cwd=root)
+              git('config','core.whitespace','cr-at-eol',cwd=root)
+              git('add','--',str(path.relative_to(root)),cwd=root)
+              git('diff','--cached','--check',cwd=root)
+              git('commit','-m','fix: block deployment when imported ANCO price is missing',cwd=root)
+              sha=git('rev-parse','HEAD',cwd=root)
+              git('push','origin','HEAD:refs/heads/'+branch,cwd=root)
+              print('AZURE_FEATURE_BRANCH='+branch)
+              print('AZURE_STAGE3_COMMIT='+sha)
+              print('PARENT_STAGE2_COMMIT='+parent)
+              print('ANCO_MISSING_PRICE_GUARD=PASS')
+              print('TRANSACTION_ROLLBACK_PRESERVED=YES')
+          PY
