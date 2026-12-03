@@ -1,0 +1,60 @@
+name: Record AHL experimental lessons in Azure dev
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ahl-record-experimental-lessons.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  record-lessons:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Append verified lessons to source repo dev branch only
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, base64, pathlib, tempfile
+          pat=os.environ['AZURE_DEVOPS_PAT']
+          if not pat: raise RuntimeError('AZURE_DEVOPS_PAT_MISSING')
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+pat).encode()).decode()
+          def git(*args,cwd=None):
+              result=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,capture_output=True,text=True,timeout=180)
+              if result.returncode: raise RuntimeError('GIT_FAILED '+args[0]+' '+result.stderr[-700:])
+              return result.stdout.strip()
+          doc="\n\n<!-- AHL-EXPERIMENT-LESSONS-2026-12-03 -->\n## Bài học thực nghiệm AHL — 03/12/2026\n\n**Phạm vi:** Giao diện WebForms/jqGrid, cấu hình `ad_column`, giá ANCO/AHL và quy trình dev/kiểm thử. Đây là ghi chép từ các trao đổi đã xác nhận với chủ dự án và checkpoint kiểm tra; không khẳng định đã nghiệm thu UI ở lượt cập nhật tài liệu này.\n\n### 1. Bắt buộc đọc trước khi chỉnh sửa\n- Đọc đầy đủ `ngocnhanvo/knowledgeAnco/README.md` (quy định dùng chung) và tài liệu thực nghiệm của **chính AHL**, đối chiếu source/DB/UI. Không suy rộng thao tác UI Anco1 hoặc AncoTrading sang AHL.\n- Source nghiệp vụ chính ở Azure DevOps `AnHiepLuc`; **chỉ phát triển trên nhánh `dev` hiện có**, không tự tạo thêm nhánh; `master` là production. Repo GitHub `ngocnhanvo/anhiepluc` là nơi chứa Actions, scripts và audit hỗ trợ, **không thay thế repo source Azure**.\n- **Không sửa, thay thế, merge hoặc đồng bộ `web.config` giữa dev và production**: hai môi trường có cấu hình hoàn toàn khác nhau. Không chép bí mật vào tài liệu/log/commit; bảo vệ dữ liệu nghiệp vụ production.\n\n### 2. `ad_column`: `mota`, `index_cot`, cách biên dịch\n- Khi bổ sung cột jqGrid phải kiểm tra **đầy đủ** `ma_menu`, `ma_module`, `ma_column`, `ten_column`, `label`, `index_cot`, **`mota`**, `formatter`, `formatoptions`, `hidden`, `editable`, `sapxep`, `hoatdong` và cột nguồn mẫu. Không chỉ thêm `index_cot` rồi bỏ trống `mota`.\n- Theo quy tắc biên dịch AHL chủ dự án đã xác nhận, `mota` là biểu thức SELECT/hiển thị, còn `index_cot` phục vụ trường/biểu thức áp bộ lọc. Ví dụ mang tính sơ đồ:\n  ```sql\n  SELECT [mota] AS [ma_column]\n  FROM ...\n  WHERE 1=1 AND [index_cot] [LIKE hoặc =] @gia_tri\n  ```\n  **Không coi `index_cot` là thứ thay thế được `mota`**. Với cột `giaanco`, `mota` phải phản ánh `dsdh.gianhap`; với `lechgiaancoahl`, biểu thức phải phản ánh chênh lệch giữa `dsdh.gianhap` và `dsdh.giadoichieu`. Khi thay đổi alias/table, xác minh alias thực của truy vấn.\n- Sao chép metadata từ cột mẫu phải rà soát từng thuộc tính; chạy SQL có điều kiện, idempotent, tránh tạo trùng và không phá cột cũ `chenhlechgia` (Giá + Phí + CPĐG). Kiểm tra SELECT kết quả cuối cùng sau mỗi migration.\n\n### 3. Formatter số: `vnn_number` và `formatoptions`\n- **Quy tắc bắt buộc chủ dự án xác nhận:** hễ `ad_column.formatter = vnn_number`, `ad_column.formatoptions` phải có **đúng nội dung**:\n  ```javascript\n  decimalSeparator:vnn_formatnumber()[0], thousandsSeparator: vnn_formatnumber()[1], decimalPlaces: 'auto', suffix:''\n  ```\n- Kiểm tra `formatoptions` sau INSERT/UPDATE; không dựa vào mặc định jqGrid. Nếu dùng formatter tùy chỉnh có gọi `vnn_number(value, options)`, cần kiểm tra options được truyền và số hiển thị thực tế, không mặc định nó thừa hưởng cấu hình chính xác.\n- `AHL_ANCO_PriceAlertFormatter` **phải được khai báo trong** `eman_ver3/js/VNN_script/User_GridFormatter.js` để hệ thống có thể phân giải khi sinh grid. Chỉ đặt hàm trong `MD_00_DSDHJQGS.js` rồi trỏ tên từ `ad_column` là chưa đủ. Giữ nguyên encoding gốc của file (đã từng xác định UTF-16), BOM, CRLF; kiểm tra syntax và việc trình duyệt thực sự tải hàm.\n- Giá thiếu/`<=0` hoặc hai nguồn giá dương không khớp: hiển thị đỏ/cảnh báo. **Chênh lệch giá chỉ cảnh báo**, không là lý do tự động chặn Nhận hàng; thiếu/0 giá mới phải kiểm tra ở backend theo luồng nghiệp vụ.\n\n### 4. Compile sau thay metadata\n- AHL có bộ sinh giao diện lấy cấu hình từ `ad_menu`, `ad_module`, `ad_column`, `ad_case`; **thay DB metadata chưa có nghĩa UI đã cập nhật**.\n- Trang compile **đúng URL** là `http://localhost:803/Compile`, nút **Compile all modules**. Phải kiểm tra phản hồi/biên dịch hoàn thành, không chỉ nhận trạng thái click hoặc thấy nút Close.\n- Sau Compile, mở lại menu thật `Quản lý kinh doanh → Đơn hàng (Anco + Nexx)`, đọc lại schema grid `gridMD_01_DDSDHJQGS`, xác nhận cột `giaanco` và `lechgiaancoahl`, nhãn, định dạng số, màu cảnh báo và dữ liệu. Nếu chưa thấy, kiểm tra đúng DB metadata, cache/sinh module và source được IIS phục vụ, không đoán nguyên nhân.\n- Khi kiểm tra Chrome/Bridge: sử dụng tab dự án đã ghim và snapshot `pageToken/controlId` mới; không tự mở liên tiếp tab `chrome://extensions` hoặc CMD nếu Agent/extension đang sẵn sàng. Nếu phải reload extension, đóng các tab phụ không cần thiết sau khi hoàn tất.\n\n### 5. Đối chiếu giá ANCO/AHL: giữ nguyên semantics\n- Màn hình: menu `MN_01_DSDHJQGS`, detail module `MD_01_DDSDHJQGS`; trường `giadoichieu` là **Giá AHL**, `gianhap` là giá snapshot nhập từ ANCO trong luồng nhận tương ứng, và cần cột **Giá ANCO** riêng. Không tùy tiện thay ý nghĩa `chenhlechgia` hiện hữu.\n- Giá AHL cần tra **bảng giá bán AHL dành cho đối tác `ANCOTRADING`**, không dùng bảng giá đồng bộ ANCO hay mã khách hàng cuối. UDF được ghi nhận: `dbo.GET_GiaBanSPtheoNgay`; phải đối chiếu phiên hiệu lực và mã hàng.\n- Luồng **Nhận hàng** và **Triển khai** là các điểm kiểm soát khác nhau: kiểm tra toàn bộ dòng giá thiếu/0 **trước khi ghi** và giữ rollback/atomicity. Chênh lệch giữa hai giá dương chỉ cảnh báo, không tự chặn. Đơn tự nhập có công thức giá khác, không sửa hàng loạt.\n- Preflight mapping mã hàng khi nhận từ ANCO từng bị sai vì dùng `ma_sanphamcu` thay vì `ma_sanpham`; phải đối chiếu đúng đường ánh xạ đang dùng trong handler nhập đơn, rồi đối chiếu với `md_sanpham_id` AHL.\n\n### 6. Giao diện – source – DB – nghiệm thu\n- Khi người dùng yêu cầu **kiểm tra giao diện**, bắt buộc thao tác lại **trong chính lượt đó**, đối chiếu UI ↔ source ↔ DB có thể truy cập; không dùng ảnh/chứng cứ cũ làm kết quả hiện tại. Phân biệt click thành công, compile hoàn thành, cột xuất hiện và chức năng nghiệp vụ thực sự PASS.\n- DB được dùng để thử trước đó là clone `emanAnHiepLuc.31.10.26`; không mặc định clone = production, và phải xác minh IIS đang nối tới clone trước thao tác có ghi dữ liệu. Mọi thử nghiệm giao dịch phải bảo vệ production; không tự Nhận hàng/Hiệu lực trên production.\n- Sau thay đổi metadata/formatter, checklist: kiểm tra bản ghi `ad_column` (kể cả `mota`, `formatoptions`), kiểm tra khai báo/hàm JS, Compile all modules, kiểm tra grid schema thực tế, hiển thị số/đỏ và ca giá 0/NULL/chênh lệch, rồi mới nghiệm thu.\n- Tài liệu nghiệp vụ/điều tra phải ghi source version, môi trường, ngày kiểm tra, điều đã xác minh và điều còn thiếu; không quảng cáo static test là UAT.\n\n### 7. Các kinh nghiệm liên quan của AHL\n- Excel hàng hóa AHL không thể bê nguyên cột/nguồn dữ liệu từ Anco1; phải mapping riêng và lấy Xưởng SX/Tổ SX từ `md_phanxuong`, `md_phanxuong_to` theo yêu cầu đã xác nhận. Đúng module/case đích: `MD_00_DSHangHoaVG` / `CA_01_ExportHHVG` khi xử lý xuất hàng hóa VG.\n- Khi điều tra giá nhân công/cập nhật kho: bảng vận chuyển nội bộ đúng là `md_vanchuyennoibo` (không phải tên bảng đã suy đoán trước); cần truy vết các bảng lệnh sản xuất/kho liên quan trước khi sửa `CA_01_CapNhatLaiGSP`.\n- Mỗi bài học mới hoặc lỗi đã sửa phải cập nhật **file này trong repo source Azure AHL** để lần sau đọc trước khi thao tác; không chỉ ghi trong chat hay GitHub Actions.\n\n**Ghi chú xác minh:** Quy tắc `formatoptions`, `mota/index_cot`, vị trí formatter, Compile, ranh giới branch/web.config do chủ dự án xác nhận ngày 03/12/2026. Các kết luận nguồn giá và luồng nhận là kết quả audit trước đó; **lượt này chỉ cập nhật tài liệu**, không tự nhận đã chạy lại UI, Compile hay SQL.\n<!-- /AHL-EXPERIMENT-LESSONS-2026-12-03 -->\n"
+          start='<!-- AHL-EXPERIMENT-LESSONS-2026-12-03 -->'
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'source'
+              git('clone','--depth=1','--branch','dev','--quiet','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              options=['docs/AGENT_EXPERIMENTAL_LESSONS.md','docs/LESSONS_LEARNED.md','docs/BAI_HOC_THUC_NGHIEM.md','docs/AGENT_LESSONS_LEARNED.md','docs/EXPERIMENTAL_LESSONS.md']
+              known=[p for p in options if (root/p).is_file()]
+              if known: target=root/known[0]
+              else: target=root/options[0]
+              target.parent.mkdir(parents=True,exist_ok=True)
+              original=target.read_text(encoding='utf-8-sig') if target.exists() else '# AHL — Bài học thực nghiệm cho AI và lập trình viên\n'
+              if start in original:
+                  print('LESSONS_ALREADY_PRESENT=YES')
+              else:
+                  target.write_text(original.rstrip('\n')+'\n'+doc,encoding='utf-8')
+              rel=target.relative_to(root).as_posix()
+              git('add','--',rel,cwd=root)
+              changed=git('diff','--cached','--name-only',cwd=root).splitlines()
+              if changed and changed!=[rel]: raise RuntimeError('UNEXPECTED_FILES '+str(changed))
+              if changed:
+                  git('-c','user.name=AHL Documentation Bot','-c','user.email=automation@users.noreply.github.com','commit','-m','docs: record AHL experimental lessons on ad_column and vnn_number',cwd=root)
+                  git('push','origin','HEAD:refs/heads/dev',cwd=root)
+              content=target.read_text(encoding='utf-8-sig')
+              for check in ["vnn_formatnumber()[0]","vnn_formatnumber()[1]","decimalPlaces: 'auto'","User_GridFormatter.js","Compile all modules","web.config","index_cot","mota"]:
+                  if check not in content: raise RuntimeError('MISSING_RULE '+check)
+              print('LESSONS_FILE='+rel)
+              print('LESSONS_RULES_VERIFIED=PASS')
+              print('AZURE_DEV_SHA='+git('rev-parse','HEAD',cwd=root))
+              print('CHANGED_FILES='+str(changed))
+              print('AZURE_MASTER_UNTOUCHED=YES WEB_CONFIG_UNTOUCHED=YES')
+          
+          PY
