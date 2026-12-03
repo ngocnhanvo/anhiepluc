@@ -1,0 +1,52 @@
+name: AHL sync ANCO price export flag migration to Azure dev only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-sync-price-export-migration.yml']
+permissions:
+  contents: read
+jobs:
+  fix-dev-migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Fix AHL price grid migration on Azure dev (not master)
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import base64,os,subprocess,tempfile,pathlib
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],
+                cwd=cwd,env=env,capture_output=True,text=True,timeout=180)
+              if p.returncode:raise RuntimeError('AZURE_GIT_FAILED '+args[0]+' '+p.stderr[-350:])
+              return p.stdout.strip()
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              git('clone','--depth=1','--branch','dev','--quiet',
+                  'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              file=root/'scripts/migrations/ahl-anco-price-grid-columns.sql'
+              s=file.read_text(encoding='utf-8-sig')
+              if s.count('important,sapxep,hoatdong)')==0 and s.count('important,editrules,sapxep,hoatdong)')==2:
+                  print('AZURE_DEV_MIGRATION_ALREADY_FIXED=YES')
+              else:
+                  if s.count('important,sapxep,hoatdong)')!=2:raise RuntimeError('COLUMN_LIST_CHANGED')
+                  s=s.replace('important,sapxep,hoatdong)','important,editrules,sapxep,hoatdong)')
+                  patterns=["N'right',N'Giá ANCO',N'false',N'false',\n      RIGHT(",
+                            "N'false',N'false',\n      RIGHT("]
+                  for pattern in patterns:
+                      if s.count(pattern)!=1:raise RuntimeError('VALUE_PATTERN_UNEXPECTED')
+                      s=s.replace(pattern,pattern.replace(",\n      RIGHT(",",N'1',\n      RIGHT("),1)
+                  if s.count("N'false',N'false',N'1',")!=2:raise RuntimeError('VALUE_COUNT_MISMATCH')
+                  file.write_text(s,encoding='utf-8')
+                  git('add','--',str(file.relative_to(root)),cwd=root)
+                  changed=git('diff','--cached','--name-only',cwd=root).splitlines()
+                  if changed!=['scripts/migrations/ahl-anco-price-grid-columns.sql']:raise RuntimeError('UNEXPECTED_CHANGE')
+                  git('-c','user.name=AHL Automation','-c','user.email=automation@users.noreply.github.com',
+                      'commit','-m','fix: initialize editrules for AHL ANCO comparison Excel columns',cwd=root)
+                  git('push','origin','HEAD:refs/heads/dev',cwd=root)
+                  print('AZURE_DEV_MIGRATION_FIXED=YES; MASTER_UNTOUCHED=YES; WEB_CONFIG_UNTOUCHED=YES')
+              print('AZURE_DEV_HEAD='+git('rev-parse','HEAD',cwd=root))
+          PY
