@@ -106,5 +106,36 @@ jobs:
                           # Replace literal text to avoid disclosing business names and values.
                           line=re.sub(r'@"[^"]*"|"(?:\\.|[^"\\])*"|\\x27(?:\\.|[^\\x27\\])*\\x27','"REDACTED"',line)
                           print(f'  {line_no}: {line[:240]}')
+              # Targeted source tracing: names/formulas only; no credentials or requests.
+              extra={
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx':[(650,708),(724,747)],
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx':[(355,415)],
+                'eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx':[(128,157)]
+              }
+              for rel,spans in extra.items():
+                  f=root/rel
+                  if not f.is_file():continue
+                  ls=f.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+                  print('FLOW_SOURCE='+rel)
+                  for a,b in spans:
+                      for line_no in range(a,min(b,len(ls))+1):
+                          line=ls[line_no-1].strip()
+                          if not line or len(line)>1000 or re.search(r'(?i)(password|secret|token|connectionstring|api.?key|authorization|https?://)',line):continue
+                          line=re.sub(r'\x27[^\x27]*\x27','"LITERAL"',line)
+                          print(f'  {line_no}: {line[:280]}')
+              for f in root.rglob('*.cs'):
+                  try:
+                      if f.stat().st_size>1200000:continue
+                      ls=f.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+                  except:continue
+                  hits=[i for i,s in enumerate(ls) if re.search(r'\b(?:public|private|protected|internal)\s+(?:static\s+)?[\w<>?\[\],]+\s+getGiaBanSP\s*\(',s)]
+                  if not hits:continue
+                  print('PRICE_LOOKUP_DEF='+str(f.relative_to(root)))
+                  for i in hits[:2]:
+                      for idx in range(i,min(len(ls),i+30)):
+                          line=ls[idx].strip()
+                          if not line or re.search(r'(?i)(password|secret|token|connectionstring|api.?key|authorization|https?://)',line):continue
+                          line=re.sub(r'\x27[^\x27]*\x27','"LITERAL"',line)
+                          print(f'  {idx+1}: {line[:280]}')
               print('STAGE1B=COMPLETE')
           PY
