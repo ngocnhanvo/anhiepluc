@@ -1,0 +1,56 @@
+-- AHL stage 4: add read-only comparison columns to the ANCO order detail grid.
+-- Target: MD_01_DDSDHJQGS / MN_01_DSDHJQGS. Idempotent.
+-- Must run under deployment-controlled transaction on the approved AHL database.
+-- Never rename the existing chenhlechgia ("Giá + Phí + CPĐG") column.
+
+SET NOCOUNT ON;
+IF (SELECT COUNT(*) FROM dbo.ad_column
+    WHERE ma_module=N'MD_01_DDSDHJQGS' AND ma_menu=N'MN_01_DSDHJQGS'
+      AND ma_column=N'giadoichieu' AND hoatdong=1) <> 1
+BEGIN
+    RAISERROR('AHL_PRICE_GRID_TEMPLATE_MISSING_OR_DUPLICATE',16,1);
+    RETURN;
+END;
+
+IF NOT EXISTS (SELECT 1 FROM dbo.ad_column WHERE ma_module=N'MD_01_DDSDHJQGS'
+               AND ma_menu=N'MN_01_DSDHJQGS' AND ma_column=N'giaanco')
+BEGIN
+    INSERT INTO dbo.ad_column
+    (ad_column_id,ad_module_id,ma_menu,ma_module,ma_column,ten_column,
+     fixed,index_cot,width,key_cot,hidden,formatter,align,label,editable,
+     important,sapxep,hoatdong)
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),ad_module_id,ma_menu,ma_module,
+      N'giaanco',N'Giá ANCO',fixed,N'dsdh.gianhap',N'100',N'false',N'false',
+      N'vnn_number',N'right',N'Giá ANCO',N'false',N'false',
+      RIGHT(REPLICATE('0',10)+CONVERT(varchar(10),
+        CONVERT(int,(SELECT MAX(sapxep) FROM dbo.ad_column
+                     WHERE ma_module=N'MD_01_DDSDHJQGS'))+1),10),1
+    FROM dbo.ad_column WHERE ma_module=N'MD_01_DDSDHJQGS'
+       AND ma_menu=N'MN_01_DSDHJQGS' AND ma_column=N'giadoichieu' AND hoatdong=1;
+END;
+
+IF NOT EXISTS (SELECT 1 FROM dbo.ad_column WHERE ma_module=N'MD_01_DDSDHJQGS'
+               AND ma_menu=N'MN_01_DSDHJQGS' AND ma_column=N'lechgiaancoahl')
+BEGIN
+    INSERT INTO dbo.ad_column
+    (ad_column_id,ad_module_id,ma_menu,ma_module,ma_column,ten_column,
+     fixed,index_cot,width,key_cot,hidden,formatter,align,label,editable,
+     important,sapxep,hoatdong)
+    SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),ad_module_id,ma_menu,ma_module,
+      N'lechgiaancoahl',N'Chênh lệch ANCO - AHL',fixed,
+      N'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)',N'135',
+      N'false',N'false',N'vnn_number',N'right',N'Chênh lệch ANCO - AHL',
+      N'false',N'false',
+      RIGHT(REPLICATE('0',10)+CONVERT(varchar(10),
+        CONVERT(int,(SELECT MAX(sapxep) FROM dbo.ad_column
+                     WHERE ma_module=N'MD_01_DDSDHJQGS'))+1),10),1
+    FROM dbo.ad_column WHERE ma_module=N'MD_01_DDSDHJQGS'
+       AND ma_menu=N'MN_01_DSDHJQGS' AND ma_column=N'giadoichieu' AND hoatdong=1;
+END;
+
+IF (SELECT COUNT(*) FROM dbo.ad_column
+    WHERE ma_module=N'MD_01_DDSDHJQGS' AND ma_menu=N'MN_01_DSDHJQGS'
+      AND ma_column IN (N'giaanco',N'lechgiaancoahl') AND hoatdong=1) <> 2
+BEGIN
+    RAISERROR('AHL_PRICE_GRID_MIGRATION_INCOMPLETE',16,1);
+END;
