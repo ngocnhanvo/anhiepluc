@@ -26,21 +26,29 @@ jobs:
             root=pathlib.Path(td)/'src'
             p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','master','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root)],env=env,stderr=subprocess.PIPE,timeout=420)
             if p.returncode: raise RuntimeError('AZURE_CLONE_FAILED')
-            target=root/'eman_ver3/js/VNN_script/GridFunction_Load.js'
-            s=target.read_text(encoding='utf-8-sig',errors='replace')
-            for term in ['function loadMenucon','function loadContent','function loadModule']:
-              i=s.find(term)
-              print('TERM='+term+' INDEX='+str(i))
-              if i>=0:
-                frag=s[max(0,i-250):min(len(s),i+2200)]
+            pats=[
+              re.compile(r'function\s+loadMenucon\s*\(',re.I),
+              re.compile(r'loadMenucon\s*=\s*function\s*\(',re.I),
+              re.compile(r'function\s+loadContent\s*\(',re.I),
+              re.compile(r'loadContent\s*=\s*function\s*\(',re.I),
+              re.compile(r'function\s+loadModule\s*\(',re.I),
+              re.compile(r'loadModule\s*=\s*function\s*\(',re.I),
+            ]
+            for file in root.rglob('*'):
+              if not file.is_file() or '.git' in file.parts: continue
+              try:
+                if file.stat().st_size>8_000_000: continue
+                s=file.read_text(encoding='utf-8-sig',errors='replace')
+              except: continue
+              for pat in pats:
+                m=pat.search(s)
+                if not m: continue
+                frag=s[max(0,m.start()-400):min(len(s),m.start()+3500)]
                 frag=re.sub(r'(?i)(password|token|secret|key)\s*[:=]\s*["\'][^"\']+["\']',r'\1=[REDACTED]',frag)
-                print('SNIPPET_BEGIN')
+                print('DEF_FILE='+str(file.relative_to(root)))
+                print('DEF_PATTERN='+pat.pattern)
+                print('DEF_SNIPPET_BEGIN')
                 print(frag)
-                print('SNIPPET_END')
-            menu=root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_MNZModify.ashx'
-            ms=menu.read_text(encoding='utf-8-sig',errors='replace')
-            for term in ['loadMenucon(', 'loadContent(']:
-              for m in list(re.finditer(re.escape(term),ms))[:3]:
-                print('MENU_GEN='+ms[max(0,m.start()-500):m.start()+900].replace('\n',' ')[:1400])
-            print('AHL_MENU_DETAIL_SCAN=COMPLETE')
+                print('DEF_SNIPPET_END')
+            print('AHL_MENU_DEF_SCAN=COMPLETE')
           PY
