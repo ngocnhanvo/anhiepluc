@@ -1,0 +1,52 @@
+name: AHL inspect ad_column mota compilation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-inspect-mota.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Inspect clone price grid metadata and SQL sources
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,pymssql,base64,subprocess,tempfile,pathlib
+          db=os.environ['DB_DATABASE']
+          if db.lower()!='emananhiepluc.31.10.26':raise RuntimeError('REFUSE_NON_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:');port=1433
+          if ',' in host:
+              h,p=host.rsplit(',',1)
+              if p.isdigit():host,port=h,int(p)
+          with pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=40,as_dict=True) as conn:
+              with conn.cursor() as c:
+                  c.execute("""SELECT ma_column,index_cot,mota,stype,searchoptions,sopt,editrules,formatter
+                    FROM dbo.ad_column WHERE ma_menu=%s AND ma_module=%s AND
+                    (ma_column IN (%s,%s,%s,%s,%s) OR mota IS NOT NULL AND LEN(LTRIM(RTRIM(mota)))>0)
+                    ORDER BY CASE WHEN ma_column IN ('giaanco','lechgiaancoahl','giadoichieu','gianhap','chenhlechgia') THEN 0 ELSE 1 END,ma_column""",
+                    ('MN_01_DSDHJQGS','MD_01_DDSDHJQGS','giaanco','lechgiaancoahl','giadoichieu','gianhap','chenhlechgia'))
+                  rows=c.fetchall()
+                  print('MATCHING_METADATA_COUNT='+str(len(rows)))
+                  for r in rows[:24]:
+                      print('ROW='+repr(r)[:1800])
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          with tempfile.TemporaryDirectory() as td:
+              repo=pathlib.Path(td)/'src'
+              subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--depth=1','--branch','dev','--quiet',
+                'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(repo)],env=env,check=True,capture_output=True)
+              target=repo/'eman_ver3/App_Code/ClassCalling/VNN_Config.cs'
+              lines=target.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+              for i,line in enumerate(lines):
+                  if any(s in line.lower() for s in ['cot.mota','xuatexcel','index_cot','cot.stype']):
+                      print('SOURCE_LINE='+str(i+1)+' CONTEXT='+repr(' '.join(lines[max(0,i-2):min(len(lines),i+3)])[:950]))
+          PY
