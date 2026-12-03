@@ -1,0 +1,35 @@
+name: AHL clone new grid metadata diagnostics
+on:
+  push:
+    paths: ['.github/workflows/ahl-uat-column-debug.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os,pymssql
+          db=os.environ['DB_DATABASE']
+          if db.lower()!='emananhiepluc.31.10.26':raise RuntimeError('REFUSE_NON_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:');port=1433
+          if ',' in host:
+            h,p=host.rsplit(',',1)
+            if p.isdigit():host,port=h,int(p)
+          con=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,as_dict=True,autocommit=False)
+          try:
+            with con.cursor() as q:
+              q.execute("""SELECT ma_column,mota,index_cot,formatter,ma_module,ma_menu,hoatdong,hidden,editable,ten_column,label, sapxep FROM dbo.ad_column
+                WHERE ma_module='MD_01_DDSDHJQGS' AND ma_column IN ('giaanco','lechgiaancoahl','giadoichieu','chenhlechgia') ORDER BY sapxep""")
+              for row in q.fetchall():print('COL '+repr(row))
+            con.rollback()
+          finally:con.close()
+          PY
