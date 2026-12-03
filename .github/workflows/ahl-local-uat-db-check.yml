@@ -1,0 +1,57 @@
+name: AHL local UAT read-only clone matching check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-local-uat-db-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Compare AHL browser order to clone metadata without writes
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os,re,pymssql
+          db=os.environ['DB_DATABASE']
+          if db.lower()!='emananhiepluc.31.10.26':
+              raise RuntimeError('REFUSE_NON_TEST_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:')
+          port=1433
+          if ',' in host:
+              h,p=host.rsplit(',',1)
+              if p.isdigit():host,port=h,int(p)
+          conn=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          try:
+              with conn.cursor() as cur:
+                  cur.execute("SELECT DB_NAME() AS database_name")
+                  if cur.fetchone()['database_name'].lower()!=db.lower():raise RuntimeError('WRONG_DATABASE')
+                  print('CLONE_DATABASE_IDENTITY=PASS')
+                  cur.execute("""SELECT ma_column,label,index_cot,hoatdong FROM dbo.ad_column
+                    WHERE ma_module='MD_01_DDSDHJQGS' AND ma_menu='MN_01_DSDHJQGS'
+                    AND ma_column IN ('giaanco','lechgiaancoahl')""")
+                  meta=cur.fetchall()
+                  print('NEW_GRID_METADATA_COUNT='+str(len(meta)))
+                  for x in meta:print('GRID_COLUMN='+str(x['ma_column'])+';ACTIVE='+str(x['hoatdong']))
+                  cur.execute("""SELECT COUNT_BIG(*) AS n FROM dbo.c_danhsachdathang
+                     WHERE sochungtu=%s""",('DSDH/2972/26',))
+                  matching=cur.fetchone()['n']
+                  print('BROWSER_ORDER_IN_CLONE='+str(matching))
+                  if matching==1:
+                      cur.execute("""SELECT COUNT_BIG(*) AS n,
+                      SUM(CASE WHEN d.giadoichieu=3257000 THEN 1 ELSE 0 END) AS matching_ahl_price
+                      FROM dbo.c_dongdsdh d
+                      JOIN dbo.c_danhsachdathang h ON h.c_danhsachdathang_id=d.c_danhsachdathang_id
+                      WHERE h.sochungtu=%s""",('DSDH/2972/26',))
+                      print('MATCHED_ORDER_DETAIL='+str(cur.fetchone()))
+                  print('READ_ONLY=YES')
+              conn.rollback()
+          finally:conn.close()
+          PY
