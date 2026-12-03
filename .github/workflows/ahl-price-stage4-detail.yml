@@ -1,0 +1,69 @@
+name: AHL stage4 detailed grid metadata read-only
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage4-detail.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Inspect clone grid columns and Azure detail query
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,re,base64,subprocess,tempfile,pathlib
+          import pymssql
+          db=os.environ['DB_DATABASE']
+          if not re.search(r'31[.]10[.]26|clone|test|backup|copy',db,re.I):raise RuntimeError('REFUSE_NON_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:')
+          port=1433
+          if ',' in host:
+              a,b=host.rsplit(',',1)
+              if b.isdigit():host,port=a,int(b)
+          c=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          try:
+              with c.cursor() as q:
+                  q.execute("""SELECT TOP (120) ma_module,ma_menu,ma_column,ten_column,label,
+                    index_cot,width,hidden,editable,formatter,hoatdong
+                    FROM dbo.ad_column WHERE ma_module LIKE %s
+                    ORDER BY ma_module,index_cot,ma_column""",('%DDSDHJQGS%',))
+                  rows=q.fetchall()
+                  print('DETAIL_COLUMN_COUNT='+str(len(rows)))
+                  for row in rows:
+                      print('GRID_COLUMN='+','.join(str(k)+'='+str(v).replace('\n',' ')[:100] for k,v in row.items()))
+                  q.execute("""SELECT TOP (100) ma_module,ma_menu,ma_column,label,index_cot,hoatdong
+                    FROM dbo.ad_column WHERE ma_module LIKE %s OR ma_module LIKE %s
+                    ORDER BY ma_module,index_cot""",('%DSDHTNJQGS%','%TatCaDonHang%'))
+                  print('OTHER_ORDER_COLUMN_COUNT='+str(len(q.fetchall())))
+              c.rollback()
+          finally:c.close()
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'source'
+              subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','feature/ahl-anco-price-compare-20261203','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root)],env=env,stderr=subprocess.DEVNULL,stdout=subprocess.DEVNULL,check=True,timeout=360)
+              print('AZURE_FEATURE_SHA='+subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip())
+              for rel in [
+                'eman_ver3/Controller/JQGrid/JQGridMD_01_DDSDHJQGSLoad.ashx',
+                'eman_ver3/Controller/JQGrid/JQGridMD_00_DSDHJQGSLoad.ashx',
+                'eman_ver3/js/Module_script/MD_00_DSDHJQGS.js']:
+                  f=root/rel
+                  if not f.is_file():print('FILE_MISSING='+rel);continue
+                  ls=f.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+                  print('SOURCE_FILE='+rel+'; LINES='+str(len(ls)))
+                  matches=[i for i,s in enumerate(ls,1) if re.search(r'(?i)(select |from |gridMD_01|giadoichieu|gianhap|chenhlechgia|column|phiAHL|phidg)',s)]
+                  for i in matches[:60]:
+                      row=ls[i-1].strip()
+                      if not row or len(row)>350 or re.search(r'(?i)(password|secret|token|connectionstring|authorization)',row):continue
+                      row=re.sub(r'@"[^"]*"|"(?:\\.|[^"\\])*"','"LITERAL"',row)
+                      print('GRID_SOURCE_LINE='+str(i)+':'+row[:250])
+              print('STAGE4_DETAIL_SCAN=PASS')
+          PY
