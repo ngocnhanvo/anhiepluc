@@ -23,7 +23,7 @@ jobs:
               if p.returncode:raise RuntimeError('CLONE_FAILED')
               file=root/'eman_ver3/js/Module_script/MD_00_DSDHJQGS.js'
               ls=file.read_text(encoding='utf-8-sig',errors='replace').splitlines()
-              terms=re.compile(r'(?i)(gridMD_01_DDSDHJQGS|gridComplete|loadComplete|onSelectRow|afterInsertRow|rowattr|setCell|setRowData|jqgrid|formatter|function .*DD|\\.css\\(|\\.addClass\\(|ondblClickRow)')
+              terms=re.compile(r'(?i)(gridMD_01_DDSDHJQGS|gridComplete|loadComplete|onSelectRow|afterInsertRow|rowattr|setCell|setRowData|jqgrid|formatter|css|addClass|ondblClickRow)')
               hits=[i for i,row in enumerate(ls) if terms.search(row)]
               print('JS_LINES='+str(len(ls))+'; MATCH_COUNT='+str(len(hits)))
               intervals=[]
