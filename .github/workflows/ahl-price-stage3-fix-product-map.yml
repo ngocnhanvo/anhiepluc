@@ -1,0 +1,57 @@
+name: AHL stage3 fix receive preflight product key
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage3-fix-product-map.yml]
+permissions:
+  contents: read
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Use existing AHL import product code mapping in price preflight
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=360)
+              if p.returncode:raise RuntimeError('GIT_'+str(args[0])+'_FAILED')
+              return p.stdout.strip()
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              branch='feature/ahl-anco-price-compare-20261203'
+              git('clone','--quiet','--depth=1','--branch',branch,'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              parent=git('rev-parse','HEAD',cwd=root)
+              if parent!='522b1145e02baeef1806fe9cff19343f0697d742':
+                  raise RuntimeError('FEATURE_SHA_CHANGED')
+              path=root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx'
+              content=path.read_bytes()
+              old=b'db.md_sanpham.Where(s => s.ma_sanphamcu == sourceCode)'
+              new=b'db.md_sanpham.Where(s => s.ma_sanpham == sourceCode)'
+              if content.count(old)!=1:raise RuntimeError('EXPECTED_WRONG_PREFLIGHT_KEY_NOT_FOUND')
+              # The original import maps its ANCO ma_sanpham to AHL ma_sanpham at INSERT.
+              if b'where ma_sanpham = N' not in content:
+                  raise RuntimeError('ORIGINAL_IMPORT_PRODUCT_MAPPING_NOT_FOUND')
+              path.write_bytes(content.replace(old,new))
+              modified=path.read_bytes()
+              if modified.count(new)!=1 or modified.count(old)!=0:
+                  raise RuntimeError('PRODUCT_MAPPING_PATCH_FAILED')
+              if b'ANCO_PRICE_PREFLIGHT_V1' not in modified:
+                  raise RuntimeError('RECEIVE_PREFLIGHT_MISSING')
+              git('config','user.name','AHL price stage implementation',cwd=root)
+              git('config','user.email','ahl-price-stage@users.noreply.github.com',cwd=root)
+              git('config','core.whitespace','cr-at-eol',cwd=root)
+              git('add','--','eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx',cwd=root)
+              git('diff','--cached','--check',cwd=root)
+              git('commit','-m','fix: match ANCO product code to AHL ma_sanpham in receive preflight',cwd=root)
+              sha=git('rev-parse','HEAD',cwd=root)
+              git('push','origin','HEAD:refs/heads/'+branch,cwd=root)
+              print('AZURE_PREFLIGHT_PRODUCT_MAP_FIX='+sha)
+              print('PARENT_FORMATTER_COMMIT='+parent)
+              print('ALIGNS_WITH_EXISTING_IMPORT=YES')
+              print('PRODUCTION_DEPLOYED=NO')
+          PY
