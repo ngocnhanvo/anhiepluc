@@ -1,0 +1,43 @@
+name: AHL stage 3 source control-flow scan
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage3-scan.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Inspect actual receive and deployment paths without writes
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib,re
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','feature/ahl-anco-price-compare-20261203','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=360)
+              if p.returncode:raise RuntimeError('AZURE_FEATURE_BRANCH_NOT_ACCESSIBLE')
+              print('FEATURE_SHA='+subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip())
+              files={
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx':[(660,690),(754,855)],
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx':[(310,335),(390,480),(480,542)],
+                'eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx':[(134,170),(230,282)]
+              }
+              for rel,windows in files.items():
+                  f=root/rel
+                  if not f.is_file():raise RuntimeError('SOURCE_FILE_MISSING')
+                  lines=f.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+                  print('SOURCE_CONTEXT='+rel)
+                  for a,b in windows:
+                      for line_no in range(a,min(b,len(lines))+1):
+                          line=lines[line_no-1].strip()
+                          if not line or len(line)>700 or re.search(r'(?i)(password|secret|token|connectionstring|apikey|authorization)',line):continue
+                          line=re.sub(r'@"[^"]*"|"(?:\\.|[^"\\])*"','"LITERAL"',line)
+                          print(f'{line_no}: {line[:220]}')
+              print('STAGE3_SOURCE_SCAN=PASS')
+          PY
