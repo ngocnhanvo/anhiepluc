@@ -1,0 +1,71 @@
+name: AHL consolidate Azure changes into dev
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/ahl-consolidate-dev.yml
+permissions:
+  contents: read
+jobs:
+  consolidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Consolidate feature changes in Azure dev and remove temporary feature branch after verification
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+              r=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,capture_output=True,text=True,timeout=360)
+              if r.returncode:raise RuntimeError('git '+args[0]+' failed: '+r.stderr[-500:])
+              return r.stdout.strip()
+          remote='https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc'
+          source='refs/heads/feature/ahl-anco-price-compare-20261203'
+          dest='refs/heads/dev'
+          expected='5caebcbb8f3925cd2fd971b11ec4d91fe6e179b7'
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              git('clone','--quiet','--no-checkout',remote,str(root))
+              source_hash=git('rev-parse','origin/feature/ahl-anco-price-compare-20261203',cwd=root)
+              if source_hash!=expected:raise RuntimeError('FEATURE_HEAD_CHANGED_REVIEW_NEEDED '+source_hash)
+              main_before=git('rev-parse','origin/master',cwd=root)
+              refs=git('ls-remote','--heads','origin',dest,cwd=root)
+              if refs:
+                  dev_before=refs.split()[0]
+                  git('fetch','origin',dest,cwd=root)
+                  is_ancestor=subprocess.run(['git','merge-base','--is-ancestor',dev_before,source_hash],cwd=root,capture_output=True).returncode==0
+                  if dev_before==source_hash:
+                      print('DEV_ALREADY_UP_TO_DATE')
+                  elif is_ancestor:
+                      git('push','origin',source_hash+':'+dest,cwd=root)
+                      print('DEV_FAST_FORWARDED')
+                  else:
+                      raise RuntimeError('DEV_HAS_DIVERGENT_CHANGES_REFUSE_OVERWRITE')
+              else:
+                  git('push','origin',source_hash+':'+dest,cwd=root)
+                  print('DEV_CREATED')
+              git('fetch','origin',dest,cwd=root)
+              dev_after=git('rev-parse','origin/dev',cwd=root)
+              if dev_after!=source_hash:raise RuntimeError('DEV_VERIFY_FAILED')
+              filelist=git('diff','--name-only',main_before,dev_after,cwd=root).splitlines()
+              required={
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx',
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx',
+                'eman_ver3/js/Module_script/MD_00_DSDHJQGS.js',
+                'scripts/migrations/ahl-anco-price-grid-columns.sql'
+              }
+              if set(filelist)!=required:raise RuntimeError('DEV_DIFF_NOT_EXPECTED '+str(filelist))
+              if git('rev-parse','origin/master',cwd=root)!=main_before:raise RuntimeError('MASTER_CHANGED_DURING_OPERATION')
+              print('AZURE_DEV_SHA='+dev_after)
+              print('AZURE_MASTER_UNCHANGED='+main_before)
+              print('DEV_CHANGED_FILES='+','.join(sorted(filelist)))
+              # Remove temporary branch only once dev HEAD and source HEAD match.
+              if source_hash==dev_after:
+                  git('push','origin','--delete','feature/ahl-anco-price-compare-20261203',cwd=root)
+                  print('TEMP_FEATURE_BRANCH_DELETED=YES')
+              print('PRODUCTION_DEPLOYED=NO')
+          PY
