@@ -217,3 +217,35 @@ Master SHA \`611b03943449c0396e75c830e9ac3e137cf5adda\`.
 - C# grammar/diff check for previous feature revision passed (GHA `47108317305`); final SHA `5caebcb...` has a separate review workflow.
 - **Still not runtime-verified:** loading the formatter through AHL's metadata-driven jqGrid on test UI; server-side receive and deploy end-to-end on clone/test; regression of ANCO source SQL, currency, BOM, reports, and rollback.
 - Production rollout only after these checks pass, with deploy/rollback scripts. This checkpoint is not an authorization to merge to Azure master or write production DB.
+
+
+## 12. UAT trực tiếp trên AHL local dev — 2026-12-03
+
+**Trạng thái: PARTIAL / CHƯA NGHIỆM THU ĐƯỢC.** Không merge Azure master, không triển khai production, không thực hiện Nhận hàng/Hiệu lực.
+
+### UI Chrome trực tiếp (lần kiểm tra mới trong lượt này)
+- Site theo context: `http://localhost/anhiepluc/`, Chrome extension ghim và Windows Agent hoạt động (`BROWSER_RELAY_RUNNING`).
+- Điều hướng **Quản lý kinh doanh → Đơn hàng (Anco + Nexx)**; grid master `gridMD_00_DSDHJQGS` 50 dòng, grid detail `gridMD_01_DDSDHJQGS` 12 dòng.
+- Đơn đang chọn: `DSDH/2972/26`, `so_po=234/POTTERYPOT-26`; một dòng detail có `giadoichieu=3.257.000`, `chenhlechgia=3.257.000`, `phi=0`.
+- Schema detail ban đầu **chưa có** `giaanco` và `lechgiaancoahl`; vẫn có `Giá AHL` (`giadoichieu`) và `Giá + Phí + CPĐG` (`chenhlechgia`).
+- Sau khi áp migration DB clone và chuyển qua menu **Đơn hàng (Tự nhập)** rồi mở lại **Đơn hàng (Anco + Nexx)**, đọc lại `browser.grid.schema`: hai cột mới **vẫn chưa xuất hiện**. Không xem `MENU_OPENED` là xác nhận feature đã hiện.
+- Thời điểm đọc trực tiếp: 03/12/2026, khoảng 20:53–21:05 giờ Việt Nam. Mọi controlId/pageToken trong command relay chỉ có giá trị tại thời điểm snapshot.
+
+### Source thực tế trên máy (đọc qua Windows self-hosted runner, read-only)
+- Thư mục `D:\HeThongs\anhiepluc`, nhánh Git **`dev`**, HEAD **`5caebcbb`**.
+- Có đủ code mới trong hai handler `JQGridMD_00_DSDHJQGSModify.ashx`, `JQGridMD_00_TatCaDonHangModify.ashx`, JS `MD_00_DSDHJQGS.js` và migration `scripts/migrations/ahl-anco-price-grid-columns.sql`.
+- HTTP GET `http://localhost/anhiepluc/js/Module_script/MD_00_DSDHJQGS.js` trả 200; SHA256 **khớp hoàn toàn** với bytes của JS trong thư mục dev; do đó IIS đang phục vụ file JS mới.
+- IIS administrative metadata không đọc được từ runner thường (không có quyền elevated). **Không mở/đọc/ghi `web.config`**, không restart IIS hoặc đổi app pool.
+
+### DB clone và migration
+- Dùng biến `ANHIEPLUC_SQL_DATABASE`, workflow xác nhận chính xác DB clone **`emanAnHiepLuc.31.10.26`**, tuyệt đối từ chối DB khác.
+- Trước migration, `ad_column` đối với hai cột mới có **0** dòng.
+- Đối chiếu đơn `DSDH/2972/26` trên clone: đúng 1 đơn, 12 dòng detail, có một dòng giá AHL `3.257.000`, khớp snapshot UI; tuy nhiên điều này **không đủ chứng minh** IIS đang kết nối clone.
+- GitHub Actions run `47122420257`: migration chỉ thêm hai dòng metadata `giaanco` và `lechgiaancoahl` tại `MD_01_DDSDHJQGS/MN_01_DSDHJQGS`; kiểm tra biểu thức, formatter `AHL_ANCO_PriceAlertFormatter`, transaction commit **PASS**; hiện có **2 dòng** ở clone.
+- Không sửa chứng từ, đơn giá hoặc transaction nghiệp vụ. Không ghi production.
+
+### Kết luận và điều kiện để tiếp tục UAT
+1. **Source dev đúng, HTTP JS đúng; DB clone đã có metadata**, nhưng **UI chưa có hai cột** sau điều hướng lại.
+2. Cần xác minh bằng cách an toàn, không sửa `web.config`, rằng ứng dụng IIS lấy metadata từ **đúng DB clone**, hoặc kiểm tra cache `ad_column` của runtime hiện hành; không suy đoán nguyên nhân khi chưa có bằng chứng.
+3. Chỉ sau khi browser grid.schema thấy `giaanco`, `lechgiaancoahl` và format đúng, mới tiếp tục ca Nhận hàng/Hiệu lực thiếu giá/chênh lệch **trong môi trường test đã chứng minh cô lập production**.
+4. Không merge `dev` → `master`, không deploy production; luôn giữ `web.config` của dev và production bất biến.
