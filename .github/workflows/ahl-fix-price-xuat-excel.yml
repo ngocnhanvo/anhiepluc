@@ -1,0 +1,67 @@
+name: AHL fix ANCO price columns Excel export flag (clone only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-fix-price-xuat-excel.yml']
+permissions:
+  contents: read
+jobs:
+  fix-clone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Install SQL driver
+        run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Repair and verify only two new comparison columns
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os, pymssql
+          db=os.environ['DB_DATABASE']
+          if db.lower()!='emananhiepluc.31.10.26':
+              raise RuntimeError('REFUSE_NON_TEST_CLONE')
+          server=os.environ['DB_SERVER'].removeprefix('tcp:')
+          port=1433
+          if ',' in server:
+              host,maybe_port=server.rsplit(',',1)
+              if maybe_port.isdigit(): server,port=host,int(maybe_port)
+          conn=pymssql.connect(server=server,port=port,user=os.environ['DB_USER'],
+                               password=os.environ['DB_PASSWORD'],database=db,
+                               login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          try:
+              with conn.cursor() as q:
+                  q.execute('SELECT DB_NAME() AS name')
+                  if q.fetchone()['name'].lower()!=db.lower(): raise RuntimeError('WRONG_DB')
+                  q.execute("SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.ad_column')")
+                  matches=[x['name'] for x in q.fetchall() if x['name'].lower().replace('_','')=='xuatexcel']
+                  if len(matches)!=1:raise RuntimeError('XUATEXCEL_METADATA_COLUMN_NOT_FOUND_OR_AMBIGUOUS')
+                  flag=matches[0]
+                  q.execute("""SELECT ma_column,index_cot FROM dbo.ad_column
+                    WHERE ma_menu=%s AND ma_module=%s AND ma_column IN (%s,%s)""",
+                    ('MN_01_DSDHJQGS','MD_01_DDSDHJQGS','giaanco','lechgiaancoahl'))
+                  rows=q.fetchall()
+                  expected={'giaanco':'dsdh.gianhap',
+                    'lechgiaancoahl':'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)'}
+                  if len(rows)!=2 or any(r['ma_column'] not in expected or
+                    r['index_cot'].lower()!=expected[r['ma_column']].lower() for r in rows):
+                      raise RuntimeError('TARGET_METADATA_MISMATCH')
+                  q.execute(f"""UPDATE dbo.ad_column SET [{flag}]=1
+                    WHERE ma_menu=%s AND ma_module=%s AND ma_column IN (%s,%s)""",
+                    ('MN_01_DSDHJQGS','MD_01_DDSDHJQGS','giaanco','lechgiaancoahl'))
+                  if q.rowcount!=2:raise RuntimeError('EXPECTED_EXACTLY_TWO_UPDATED_ROWS')
+                  q.execute(f"""SELECT ma_column,[{flag}] AS xuatExcel FROM dbo.ad_column
+                    WHERE ma_menu=%s AND ma_module=%s AND ma_column IN (%s,%s)""",
+                    ('MN_01_DSDHJQGS','MD_01_DDSDHJQGS','giaanco','lechgiaancoahl'))
+                  after=q.fetchall()
+                  if len(after)!=2 or any(str(r['xuatExcel'])!='1' for r in after):
+                      raise RuntimeError('EXPORT_FLAGS_FAILED_VERIFY')
+                  conn.commit()
+                  print('AHL_CLONE_XUATEXCEL_FIX=PASS; ROWS=2; VALUES=1,1; WEB_CONFIG_UNTOUCHED=YES')
+          finally:
+              conn.rollback()
+              conn.close()
+          PY
