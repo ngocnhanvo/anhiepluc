@@ -22,7 +22,7 @@ jobs:
               p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','feature/ahl-anco-price-compare-20261203','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=360)
               if p.returncode:raise RuntimeError('CLONE_FAILED')
               file=root/'eman_ver3/js/Module_script/MD_00_DSDHJQGS.js'
-              ls=file.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+              ls=file.read_text(encoding='utf-16',errors='replace').splitlines()
               terms=re.compile(r'(?i)(gridMD_01_DDSDHJQGS|gridComplete|loadComplete|onSelectRow|afterInsertRow|rowattr|setCell|setRowData|jqgrid|formatter|css|addClass|ondblClickRow)')
               hits=[i for i,row in enumerate(ls) if terms.search(row)]
               print('JS_LINES='+str(len(ls))+'; MATCH_COUNT='+str(len(hits)))
