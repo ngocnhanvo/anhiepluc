@@ -63,3 +63,55 @@ Giá tham chiếu bảo trì **250.000 VND/giờ** → **3–4,75 triệu VND**,
 ### Chú ý bảo mật độc lập
 
 Trong repo `ngocnhanvo/ancotrading` public, file `App_Code/Public.cs` đang có chuỗi xác thực dịch vụ được hard-code. Không sao chép giá trị vào báo cáo; cần chuyển sang secret và thu hồi/đổi token cũ.
+
+## 7. Xác minh lại UI + Source + DB theo knowledgeAnco — 2026-12-03
+
+### UI trực tiếp trên máy người dùng
+
+Đã thao tác lại trong chính lượt kiểm tra hiện tại qua Windows AI Bridge với site `http://localhost/anhiepluc/`, không dùng snapshot cũ làm bằng chứng.
+
+- Đường đi giao diện thực tế: **Quản lý kinh doanh → Đơn hàng (Anco + Nexx)**.
+- Nhãn UI hiện tại **khác metadata source**: Azure source `ad_menu.json` tại SHA hiện hành vẫn ghi **Đơn hàng (Ancotrading)** cho `MN_01_DSDHJQGS`, nhưng DOM đang chạy hiển thị **Đơn hàng (Anco + Nexx)**.
+- Màn hình mở thành công và xác nhận các grid:
+  - master: `gridMD_00_DSDHJQGS` — 50 dòng, multiselect;
+  - detail: `gridMD_01_DDSDHJQGS` — 23 dòng.
+- Schema trực tiếp của grid detail hiện có:
+  - `giadoichieu` → **Giá AHL**;
+  - `phi` → **Phí**;
+  - `phiAHL` → **Phí AHL**;
+  - `chenhlechphi` → **Chênh lệch phí**;
+  - `phidg` → **CPĐG**;
+  - `chenhlechgia` → **Giá + Phí + CPĐG**.
+- **Không có cột Giá ANCO riêng trong schema UI hiện tại.**
+- Dòng detail đang được chọn tại thời điểm đọc có: Giá AHL = `887,000`, Phí = 0, Phí AHL = 0, Chênh lệch phí = 0, CPĐG = 0, Giá + Phí + CPĐG = `887,000`.
+- Không bấm Nhận hàng, Hiệu lực, Lưu, Xóa hoặc thao tác làm thay đổi dữ liệu.
+
+### Source hiện hành
+
+Đã clone/read lại Azure DevOps `AnHiepLuc/master`; SHA hiện tại vẫn là `611b03943449c0396e75c830e9ac3e137cf5adda`, đúng SHA của audit ngày 2026-11-23, nên mapping source ở các mục trên vẫn còn hiệu lực.
+
+Source hiện hành xác nhận:
+- `MN_01_DSDHJQGS` / `MD_00_DSDHJQGS` là module đơn hàng ANCO; metadata source ghi nhãn **Đơn hàng (Ancotrading)**.
+- Case `CA01DSAncotrading_MD00DSDHJQGS` có tên **Nhận hàng**.
+- Luồng nhận đơn và dữ liệu dòng đơn vẫn liên quan `API_GuiNhanDonHang.ashx`, `JQGridMD_00_TatCaDonHangModify.ashx`, `JQGridMD_00_DSDHJQGSModify.ashx` và `c_dongdsdh`.
+- Chưa thấy validation rõ ràng tại hai entry point chính để chặn nhận đơn khi đơn giá thiếu/0.
+
+### DB read-only hiện tại
+
+Đã chạy lại audit SQL read-only. Secrets hiện trỏ đến DB clone `emanAnHiepLuc.31.10.26`, **không phải production**.
+
+DB clone hiện xác nhận:
+- AHL native: `md_banggia`, `md_giasanpham`;
+- dữ liệu đồng bộ ANCO riêng: `md_banggia_ancotrading`, `md_phienbangia_ancotrading`, `md_giasanpham_ancotrading`;
+- `c_dongdsdh` đã có `gianhap`, `giachuan`, `giadoichieu`, `chenhlechgia`.
+
+### Kết luận chéo UI ↔ Source ↔ DB
+
+Yêu cầu mới **không cần mặc định tạo thêm cột vật lý DB** để bắt đầu triển khai vì các trường giá nền đã tồn tại. Khoảng trống hiện tại nằm ở semantics/nguồn giá, UI và validation:
+
+1. `giadoichieu` đang được UI dùng làm **Giá AHL**; cần đảm bảo backend lấy nó từ bảng giá bán AHL dành cho ANCO Trading.
+2. Giá đơn hàng ANCO chuyển sang cần được giữ riêng làm snapshot **Giá ANCO**; mapping mạnh nhất hiện tại là `c_dongdsdh.gianhap`, nhưng trước khi sửa production phải xác nhận bằng một payload/đơn thật.
+3. UI hiện chưa có **Giá ANCO** riêng và `chenhlechgia` đang mang nhãn **Giá + Phí + CPĐG**, do đó chưa đáp ứng màn hình đối chiếu hai giá.
+4. Thiếu/0 giá phải được kiểm tra backend trước bước **Nhận hàng/triển khai**; chênh lệch hai giá chỉ cảnh báo, không chặn theo mô tả nghiệp vụ.
+5. Vì DB đang kiểm tra là clone, chưa được phép khẳng định bảng giá/record production hiện tại giống hoàn toàn clone.
+
