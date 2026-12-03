@@ -150,3 +150,15 @@ Master SHA \`611b03943449c0396e75c830e9ac3e137cf5adda\`.
 - **Giai đoạn 5:** kiểm thử clone, UI thật, trường hợp lỗi và báo cáo doanh thu/công nợ; chỉ deploy/merge production khi đạt nghiệm thu.
 
 **Chưa thực hiện:** thay đổi dữ liệu clone, kiểm thử hành vi Nhận hàng trên clone, thử trực tiếp một phiếu cụ thể có dữ liệu từ ANCO sang. Giá nguồn nhập từ ANCO đã được xác nhận bằng code tiếp nhận + copy, nhưng cần kiểm chứng round-trip bằng dữ liệu phiếu trước nghiệm thu cuối cùng.
+
+## 9. Stage 2–3 implementation checkpoint — 2026-12-03
+
+**Azure feature branch** `feature/ahl-anco-price-compare-20261203`; không merge master, không deploy production.
+
+- Stage 2 commit `8f9b302123908ba1e5747fd07dd795991a5eb08b`: trong `JQGridMD_00_DSDHJQGSModify.ashx` — case `CA01DSAncotrading_MD00DSDHJQGS` — UDF tra `giadoichieu` gọi `GET_GiaBanSPtheoNgay` với khách `ANCOTRADING` thay vì mã khách hàng cuối. Snapshot `gianhap` được giữ. SQL read-only clone chứng minh UDF trả giá dương cho một mặt hàng đang có trong bảng BANTP AHL của ANCOTRADING.
+- Stage 3 commit `14743fef3c4fd26905a7e854e442c1c63dc813d4`: thêm kiểm tra `dh.gianhap.GetValueOrDefault(0) <= 0` cùng vị trí điều kiện thiếu Giá AHL trong case triển khai, bổ sung thông báo lỗi theo mã hàng. Bộ kiểm tra tĩnh xác nhận nhánh `transaction.Rollback()` được giữ nguyên. **Chưa có kiểm thử chạy thật thao tác Nhận/Hiệu lực trên clone**, không xem static check thay thế nghiệm thu.
+- Phân biệt hai đường nghiệp vụ: `API_GuiNhanDonHang.ashx` nhập đơn qua JSON payload và EF transaction; `JQGridMD_00_TatCaDonHangModify.ashx` có luồng đọc từ ANCO bằng SQL rồi chèn dòng bằng SQL trực tiếp, bật/tắt hai trigger; chưa có preflight chung đối chiếu hai giá trước mọi lệnh ghi. **Cần xử lý trước khi coi giai đoạn 3 hoàn tất**.
+- Không tự sửa `gianhap` cho đơn tự nhập vì nhánh `JQGridMD_01_DDSDHTNJQGSModify.ashx` có công thức riêng `gianhap = giadoichieu + phi`; tránh làm sai báo cáo tính tiền.
+- Stage 4: xác nhận grid là metadata-driven theo table `ad_column`. Cần thiết kế migration có điều kiện trong DB clone và kiểm tra source handler `JQGridMD_01_DDSDHJQGSLoad.ashx`; hiện chưa thêm cột sản phẩm mới lên UI/production.
+
+**Mốc nghiệm thu chưa đạt**: bước Nhận hàng trực tiếp, chặn toàn bộ thiếu/0 trước ghi dữ liệu, cột Giá ANCO và chênh lệch mới, các test regression. Chỉ chuyển sang master khi toàn bộ pass trên môi trường test.
