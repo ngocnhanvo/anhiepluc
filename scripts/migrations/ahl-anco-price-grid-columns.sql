@@ -5,14 +5,6 @@
 
 SET NOCOUNT ON;
 
--- Repair legacy rows that were inserted before mota was added to this migration.
--- Preserve explicitly configured nonempty expressions.
-UPDATE dbo.ad_column SET mota = N'dsdh.gianhap'
-WHERE ma_menu=N'MN_01_DSDHJQGS' AND ma_module=N'MD_01_DDSDHJQGS'
-  AND ma_column=N'giaanco' AND (mota IS NULL OR LTRIM(RTRIM(mota))=N'');
-UPDATE dbo.ad_column SET mota = N'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)'
-WHERE ma_menu=N'MN_01_DSDHJQGS' AND ma_module=N'MD_01_DDSDHJQGS'
-  AND ma_column=N'lechgiaancoahl' AND (mota IS NULL OR LTRIM(RTRIM(mota))=N'');
 
 IF (SELECT COUNT(*) FROM dbo.ad_column
     WHERE ma_module=N'MD_01_DDSDHJQGS' AND ma_menu=N'MN_01_DSDHJQGS'
@@ -57,6 +49,15 @@ BEGIN
     FROM dbo.ad_column WHERE ma_module=N'MD_01_DDSDHJQGS'
        AND ma_menu=N'MN_01_DSDHJQGS' AND ma_column=N'giadoichieu' AND hoatdong=1;
 END;
+
+-- Repair legacy rows that were inserted before mota was added to this migration.
+-- Preserve explicitly configured nonempty expressions.
+UPDATE dbo.ad_column SET mota = N'dsdh.gianhap'
+WHERE ma_menu=N'MN_01_DSDHJQGS' AND ma_module=N'MD_01_DDSDHJQGS'
+  AND ma_column=N'giaanco' AND (mota IS NULL OR LTRIM(RTRIM(mota))=N'');
+UPDATE dbo.ad_column SET mota = N'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)'
+WHERE ma_menu=N'MN_01_DSDHJQGS' AND ma_module=N'MD_01_DDSDHJQGS'
+  AND ma_column=N'lechgiaancoahl' AND (mota IS NULL OR LTRIM(RTRIM(mota))=N'');
 
 IF (SELECT COUNT(*) FROM dbo.ad_column
     WHERE ma_module=N'MD_01_DDSDHJQGS' AND ma_menu=N'MN_01_DSDHJQGS'
