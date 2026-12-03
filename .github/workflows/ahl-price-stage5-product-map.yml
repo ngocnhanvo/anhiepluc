@@ -40,6 +40,10 @@ jobs:
                   for label,pred in predicates:
                       q.execute("SELECT COUNT_BIG(*) AS n FROM dbo.c_dongdsdh d WHERE d.anco_check=1 AND EXISTS(SELECT 1 FROM dbo.md_sanpham s WHERE "+pred+")")
                       print('IMPORT_MAP_'+label+'='+str(q.fetchone()['n']))
+                  q.execute("SELECT COUNT_BIG(*) AS n, SUM(CASE WHEN LEN(ma_sanphamcu)=32 THEN 1 ELSE 0 END) AS old_guid_count FROM dbo.md_sanpham WHERE ma_sanphamcu IS NOT NULL AND ma_sanphamcu<>''")
+                  print('AHL_PRODUCT_OLD_REF='+str(q.fetchone()))
+                  q.execute("SELECT COUNT_BIG(*) AS n, SUM(CASE WHEN LEN(s.ma_sanphamcu)=32 THEN 1 ELSE 0 END) AS old_guid_count FROM dbo.c_dongdsdh d JOIN dbo.md_sanpham s ON s.md_sanpham_id=d.md_sanpham_id WHERE d.anco_check=1")
+                  print('IMPORTED_AHL_PRODUCTS_OLD_REF='+str(q.fetchone()))
               c.rollback()
           finally:c.close()
           env=os.environ.copy()
@@ -50,7 +54,7 @@ jobs:
               if p.returncode:raise RuntimeError('AZURE_CLONE_FAILED')
               f=root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx'
               lines=f.read_text(encoding='utf-8-sig').splitlines()
-              for i in range(330,min(388,len(lines))):
+              for i in range(380,min(465,len(lines))):
                   x=lines[i].strip()
                   if not x or re.search(r'(?i)(password|secret|token|connectionstring|authorization)',x):continue
                   print('IMPORT_SQL_LINE='+str(i+1)+':'+x[:230])
