@@ -38,7 +38,7 @@ jobs:
                     AND ma_column IN ('giadoichieu','chenhlechgia','chenhlechphi')
                     ORDER BY ma_column""")
                   for x in q.fetchall():print('TEMPLATE='+','.join(str(k)+'='+str(v).replace('\n',' ')[:100] for k,v in x.items()))
-                  q.execute("""SELECT COUNT(*) AS n,MAX(TRY_CONVERT(int,sapxep)) AS maxorder
+                  q.execute("""SELECT COUNT(*) AS n,MAX(sapxep) AS maxorder
                     FROM dbo.ad_column WHERE ma_module='MD_01_DDSDHJQGS' AND ma_menu='MN_01_DSDHJQGS'""")
                   print('COLORDER='+str(q.fetchone()))
                   q.execute("SELECT name, is_unique, type_desc FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.ad_column') AND is_unique=1")
