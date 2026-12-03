@@ -24,19 +24,23 @@ jobs:
           env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+tok).encode()).decode()
           with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td)/'src'
-            url='https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc'
-            p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','master',url,str(root)],env=env,stderr=subprocess.PIPE,timeout=420)
+            p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','master','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root)],env=env,stderr=subprocess.PIPE,timeout=420)
             if p.returncode: raise RuntimeError('AZURE_CLONE_FAILED')
-            pats=re.compile(r'loadMenucon|loadContent|loadModule|menu_td_menuchinh|Quản lý kinh doanh|Đơn hàng|DSDHJQGS',re.I)
-            for f in root.rglob('*'):
-              if not f.is_file() or f.suffix.lower() not in ('.aspx','.ascx','.js','.cs','.ashx') or '.git' in f.parts or f.stat().st_size>1200000: continue
-              lines=f.read_text(encoding='utf-8-sig',errors='replace').splitlines()
-              hits=[i for i,x in enumerate(lines,1) if pats.search(x)]
-              if not hits: continue
-              print('MENU_FILE='+str(f.relative_to(root)))
-              for n in hits[:80]:
-                s=lines[n-1].strip()
-                s=re.sub(r'(?i)(password|token|secret|key)\s*[:=]\s*["\'][^"\']+["\']',r'\1=[REDACTED]',s)
-                print(f'MENU_LINE={n}; TEXT={s[:500]}')
-            print('AHL_MENU_SCAN=COMPLETE')
+            target=root/'eman_ver3/js/VNN_script/GridFunction_Load.js'
+            s=target.read_text(encoding='utf-8-sig',errors='replace')
+            for term in ['function loadMenucon','function loadContent','function loadModule']:
+              i=s.find(term)
+              print('TERM='+term+' INDEX='+str(i))
+              if i>=0:
+                frag=s[max(0,i-250):min(len(s),i+2200)]
+                frag=re.sub(r'(?i)(password|token|secret|key)\s*[:=]\s*["\'][^"\']+["\']',r'\1=[REDACTED]',frag)
+                print('SNIPPET_BEGIN')
+                print(frag)
+                print('SNIPPET_END')
+            menu=root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_MNZModify.ashx'
+            ms=menu.read_text(encoding='utf-8-sig',errors='replace')
+            for term in ['loadMenucon(', 'loadContent(']:
+              for m in list(re.finditer(re.escape(term),ms))[:3]:
+                print('MENU_GEN='+ms[max(0,m.start()-500):m.start()+900].replace('\n',' ')[:1400])
+            print('AHL_MENU_DETAIL_SCAN=COMPLETE')
           PY
