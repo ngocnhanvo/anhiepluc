@@ -1,4 +1,4 @@
-name: AHL fix ANCO price columns Excel export flag (clone only)
+name: AHL fix ANCO price columns Excel export editrules (clone only)
 on:
   push:
     branches: [main]
@@ -36,12 +36,7 @@ jobs:
               with conn.cursor() as q:
                   q.execute('SELECT DB_NAME() AS name')
                   if q.fetchone()['name'].lower()!=db.lower(): raise RuntimeError('WRONG_DB')
-                  q.execute("SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.ad_column')")
-                  cols=[x['name'] for x in q.fetchall()]
-                  print('AD_COLUMN_SCHEMA_FIELDS='+','.join(cols))
-                  matches=[x for x in cols if x.lower().replace('_','')=='xuatexcel']
-                  if len(matches)!=1:raise RuntimeError('XUATEXCEL_METADATA_COLUMN_NOT_FOUND_OR_AMBIGUOUS')
-                  flag=matches[0]
+                  flag='editrules'
                   q.execute("""SELECT ma_column,index_cot FROM dbo.ad_column
                     WHERE ma_menu=%s AND ma_module=%s AND ma_column IN (%s,%s)""",
                     ('MN_01_DSDHJQGS','MD_01_DDSDHJQGS','giaanco','lechgiaancoahl'))
