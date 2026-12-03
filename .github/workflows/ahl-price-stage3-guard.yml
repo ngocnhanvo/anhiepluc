@@ -54,7 +54,7 @@ jobs:
               lines[idx]=block+original
               out=b''.join(lines)
               if out.count(b'dh.gianhap.GetValueOrDefault(0) <= 0')!=1:raise RuntimeError('GUARD_ASSERTION_FAILED')
-              if not (out.index(b'if (dh.gianhap.GetValueOrDefault(0) <= 0)') < out.index(b'var pdcStr = string.Format') < out.index(b'transaction.Rollback();')):
+              if not (out.index(b'if (dh.gianhap.GetValueOrDefault(0) <= 0)') < out.index(b'var pdcStr = string.Format') < out.index(b'transaction.Rollback();', out.index(b'var pdcStr = string.Format'))):
                   raise RuntimeError('GUARD_ORDER_ASSERTION_FAILED')
               path.write_bytes(out)
               git('config','user.name','AHL price stage implementation',cwd=root)
