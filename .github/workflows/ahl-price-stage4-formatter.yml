@@ -1,0 +1,114 @@
+name: AHL stage4 color formatter feature patch
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage4-formatter.yml]
+permissions:
+  contents: read
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add isolated red price-warning formatter and updated migration
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=360)
+              if p.returncode:raise RuntimeError('GIT_'+str(args[0])+'_FAILED')
+              return p.stdout.strip()
+          jsAddition=r"""
+// AHL price comparison formatter; used only by the two new ad_column fields.
+function AHL_ANCO_PriceAlertFormatter(cellvalue, options, rowObject) {
+    function numberOf(value) {
+        if (value === null || typeof value === 'undefined' || value === '') return null;
+        var number = Number(String(value).replace(/[\s,]/g, ''));
+        return isFinite(number) ? number : null;
+    }
+    var row = rowObject || {};
+    var value = numberOf(cellvalue);
+    var anco = numberOf(row.giaanco);
+    var ahl = numberOf(row.giadoichieu);
+    var missing = (anco !== null && anco <= 0) || (ahl !== null && ahl <= 0);
+    var mismatch = (anco !== null && ahl !== null && Math.abs(anco - ahl) > 0.0001);
+    var difference = options && options.colModel && options.colModel.name === 'lechgiaancoahl';
+    var alert = difference ? (value === null || Math.abs(value) > 0.0001 || missing)
+                           : (value === null || value <= 0 || missing || mismatch);
+    var formatted = (typeof vnn_number === 'function')
+        ? vnn_number(cellvalue, options, rowObject)
+        : ((value === null) ? '' : String(cellvalue));
+    var safe = String(formatted === null || typeof formatted === 'undefined' ? '' : formatted)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    return alert ? '<span class="ahl-price-alert" style="color:#c62828;font-weight:600">' + safe + '</span>' : safe;
+}
+"""
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'azure'
+              git('clone','--quiet','--depth=1','--branch','feature/ahl-anco-price-compare-20261203','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              parent=git('rev-parse','HEAD',cwd=root)
+              if parent!='520d04b8cb3ed166fbe98414a6e95963a398c7c6':
+                  raise RuntimeError('STAGE3_PREFLIGHT_SHA_CHANGED')
+              rel='eman_ver3/js/Module_script/MD_00_DSDHJQGS.js'
+              path=root/rel
+              raw=path.read_bytes()
+              if not (raw.startswith(b'\xff\xfe') or raw.startswith(b'\xfe\xff')):
+                  raise RuntimeError('LEGACY_JS_NOT_UTF16')
+              source=raw.decode('utf-16')
+              if 'AHL_ANCO_PriceAlertFormatter' in source:
+                  raise RuntimeError('FORMATTER_ALREADY_EXISTS')
+              newline='\r\n' if '\r\n' in source else '\n'
+              addition=jsAddition.strip().replace('\n',newline)
+              result=source.rstrip()+newline+newline+addition+newline
+              path.write_bytes(result.encode('utf-16'))
+              migration=pathlib.Path('scripts/migrations/ahl-anco-price-grid-columns.sql').read_bytes()
+              if migration.count(b'AHL_ANCO_PriceAlertFormatter')!=2:
+                  raise RuntimeError('MIGRATION_MISSING_FORMATTER_REFERENCES')
+              dst=root/'scripts/migrations/ahl-anco-price-grid-columns.sql'
+              if not dst.exists():raise RuntimeError('AZURE_MIGRATION_NOT_FOUND')
+              dst.write_bytes(migration)
+              # Preserve legacy UTF-16 while validating executable JavaScript.
+              jsTemp=pathlib.Path(td)/'test.js'
+              jsTemp.write_text(result,encoding='utf-8')
+              syntax=subprocess.run(['node','--check',str(jsTemp)],capture_output=True,text=True)
+              if syntax.returncode:
+                  raise RuntimeError('NEW_FORMATTER_JAVASCRIPT_SYNTAX_FAILED:'+syntax.stderr[:400])
+              testScript=pathlib.Path(td)/'test.mjs'
+              testScript.write_text("""
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const sandbox = {};
+vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+const format = sandbox.AHL_ANCO_PriceAlertFormatter;
+assert.equal(typeof format, 'function');
+const c = (name) => ({colModel:{name}});
+assert.ok(!format(100,c('giaanco'),{giaanco:100,giadoichieu:100}).includes('ahl-price-alert'));
+assert.ok(format(100,c('giaanco'),{giaanco:100,giadoichieu:120}).includes('ahl-price-alert'));
+assert.ok(format(0,c('giaanco'),{giaanco:0,giadoichieu:120}).includes('ahl-price-alert'));
+assert.ok(format(100,c('giaanco'),{giaanco:100,giadoichieu:0}).includes('ahl-price-alert'));
+assert.ok(format(-20,c('lechgiaancoahl'),{giaanco:100,giadoichieu:120}).includes('ahl-price-alert'));
+assert.ok(!format(0,c('lechgiaancoahl'),{giaanco:100,giadoichieu:100}).includes('ahl-price-alert'));
+console.log('AHL_PRICE_FORMATTER_CASES=6_PASS');
+""",encoding='utf-8')
+              test=subprocess.run(['node',str(testScript),str(jsTemp)],capture_output=True,text=True)
+              if test.returncode:
+                  raise RuntimeError('FORMATTER_TEST_FAILED:'+test.stderr[:400])
+              print(test.stdout.strip())
+              git('config','user.name','AHL price stage implementation',cwd=root)
+              git('config','user.email','ahl-price-stage@users.noreply.github.com',cwd=root)
+              git('config','core.whitespace','cr-at-eol',cwd=root)
+              git('add','--',rel,'scripts/migrations/ahl-anco-price-grid-columns.sql',cwd=root)
+              git('diff','--cached','--check',cwd=root)
+              git('commit','-m','feat: highlight missing and mismatched ANCO/AHL comparison prices',cwd=root)
+              sha=git('rev-parse','HEAD',cwd=root)
+              git('push','origin','HEAD:refs/heads/feature/ahl-anco-price-compare-20261203',cwd=root)
+              print('AZURE_STAGE4_FORMATTER_COMMIT='+sha)
+              print('LEGACY_UTF16_PRESERVED=YES')
+              print('PRODUCTION_DEPLOYED=NO')
+          PY
