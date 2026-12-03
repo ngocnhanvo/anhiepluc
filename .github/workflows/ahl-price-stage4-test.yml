@@ -1,0 +1,63 @@
+name: AHL stage4 SQL grid migration clone rollback test
+on:
+  push:
+    paths:
+      - .github/workflows/ahl-price-stage4-test.yml
+      - scripts/migrations/ahl-anco-price-grid-columns.sql
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Verify two new grid columns inside rollback-only clone transaction
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+        run: |
+          python - <<'PY'
+          import os,re,pathlib,pymssql
+          db=os.environ['DB_DATABASE']
+          if not re.search(r'31[.]10[.]26|test|clone|backup|copy',db,re.I):raise RuntimeError('REFUSE_NON_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:');port=1433
+          if ',' in host:
+              a,b=host.rsplit(',',1)
+              if b.isdigit():host,port=a,int(b)
+          con=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          sql=pathlib.Path('scripts/migrations/ahl-anco-price-grid-columns.sql').read_text(encoding='utf-8-sig')
+          try:
+              with con.cursor() as cur:
+                  cur.execute("SELECT DB_NAME() AS db")
+                  if cur.fetchone()['db'].lower()!=db.lower():raise RuntimeError('DB_IDENTITY_MISMATCH')
+                  cur.execute("""SELECT COUNT(*) AS n FROM dbo.ad_column WHERE ma_module='MD_01_DDSDHJQGS'
+                    AND ma_column IN ('giaanco','lechgiaancoahl')""")
+                  baseline=cur.fetchone()['n']
+                  print('GRID_COLUMNS_BEFORE='+str(baseline))
+                  if baseline not in (0,2):raise RuntimeError('PARTIAL_MIGRATION_UNSAFE')
+                  for run in range(2):
+                      cur.execute(sql)
+                      cur.execute("""SELECT ma_column,index_cot,label,hoatdong
+                        FROM dbo.ad_column WHERE ma_module='MD_01_DDSDHJQGS'
+                        AND ma_menu='MN_01_DSDHJQGS'
+                        AND ma_column IN ('giaanco','lechgiaancoahl')""")
+                      found={x['ma_column']:x for x in cur.fetchall()}
+                      if len(found)!=2:raise RuntimeError('GRID_COLUMN_COUNT_WRONG')
+                      expected={'giaanco':'dsdh.gianhap','lechgiaancoahl':'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)'}
+                      for name,source in expected.items():
+                          if found[name]['index_cot'].lower()!=source.lower() or not found[name]['hoatdong']:
+                              raise RuntimeError('GRID_COLUMN_MAPPING_WRONG_'+name)
+                      print('GRID_MIGRATION_PASS='+str(run+1)+'; COUNT='+str(len(found)))
+                  con.rollback()
+                  cur.execute("""SELECT COUNT(*) AS n FROM dbo.ad_column WHERE ma_module='MD_01_DDSDHJQGS'
+                    AND ma_column IN ('giaanco','lechgiaancoahl')""")
+                  if cur.fetchone()['n']!=baseline:raise RuntimeError('ROLLBACK_NOT_EFFECTIVE')
+                  print('CLONE_ROLLBACK_VERIFIED=PASS; PERSISTENT_CHANGES=0')
+          finally:
+              con.rollback()
+              con.close()
+          PY
