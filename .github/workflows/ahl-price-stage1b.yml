@@ -1,0 +1,110 @@
+name: AHL price stage 1b verify ANCO pricing mapping
+on:
+  push:
+    paths:
+      - .github/workflows/ahl-price-stage1b.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Source mapping and anonymized SQL checks (no data changes)
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,re,base64,subprocess,tempfile,pathlib
+          import pymssql
+          db=os.environ['DB_DATABASE']
+          if not re.search(r'31[.]10[.]26|backup|test|clone|copy',db,re.I):
+              raise RuntimeError('REFUSE_NON_CLONE_DATABASE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:')
+          port=1433
+          if ',' in host:
+              a,b=host.rsplit(',',1)
+              if b.isdigit(): host,port=a,int(b)
+          con=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=65,autocommit=False,as_dict=True)
+          try:
+              with con.cursor() as cur:
+                  cur.execute("SELECT COUNT(*) AS n,SUM(CASE WHEN md_banggia_id IS NOT NULL THEN 1 ELSE 0 END) AS linked FROM dbo.md_doitackinhdoanh WHERE UPPER(ma_dtkd) LIKE '%ANCO%' OR UPPER(ten_dtkd) LIKE '%ANCO%'")
+                  matches=cur.fetchone()
+                  print('ANCO_CUSTOMER_MATCHES='+str(matches['n'])+'; PRICE_LIST_LINKED='+str(matches['linked']))
+                  cur.execute("""SELECT COUNT(*) AS n, SUM(CASE WHEN bg.banggiaban=1 THEN 1 ELSE 0 END) AS sales,
+                    SUM(CASE WHEN bg.hoatdong=1 THEN 1 ELSE 0 END) AS active
+                    FROM dbo.md_doitackinhdoanh dt
+                    LEFT JOIN dbo.md_banggia bg ON bg.md_banggia_id=dt.md_banggia_id
+                    WHERE UPPER(dt.ma_dtkd) LIKE '%ANCO%' OR UPPER(dt.ten_dtkd) LIKE '%ANCO%'""")
+                  print('PRICE_LIST_FLAGS='+','.join(f'{k}={v}' for k,v in cur.fetchone().items()))
+                  cur.execute("""SELECT COUNT_BIG(*) AS n,
+                    SUM(CASE WHEN d.gianhap>0 AND d.giadoichieu>0 AND ABS(d.gianhap-d.giadoichieu)<=0.0001 THEN 1 ELSE 0 END) AS equal,
+                    SUM(CASE WHEN d.gianhap>0 AND d.giadoichieu>0 AND ABS(d.gianhap-d.giadoichieu)>0.0001 THEN 1 ELSE 0 END) AS difference,
+                    SUM(CASE WHEN d.giadoichieu<=0 OR d.giadoichieu IS NULL THEN 1 ELSE 0 END) AS ahl_missing
+                    FROM dbo.c_dongdsdh d JOIN dbo.md_doitackinhdoanh dt ON dt.md_doitackinhdoanh_id=d.md_doitackinhdoanh_id
+                    WHERE UPPER(dt.ma_dtkd) LIKE '%ANCO%' OR UPPER(dt.ten_dtkd) LIKE '%ANCO%'""")
+                  print('ANCO_ORDER_LINES='+','.join(f'{k}={v}' for k,v in cur.fetchone().items()))
+                  cur.execute("""SELECT TOP (40) d.md_sanpham_id,d.md_doitackinhdoanh_id,d.gianhap,d.giadoichieu,d.phi,d.phidg,
+                    d.ngaytao,dt.md_banggia_id
+                    FROM dbo.c_dongdsdh d JOIN dbo.md_doitackinhdoanh dt ON dt.md_doitackinhdoanh_id=d.md_doitackinhdoanh_id
+                    WHERE (UPPER(dt.ma_dtkd) LIKE '%ANCO%' OR UPPER(dt.ten_dtkd) LIKE '%ANCO%')
+                    ORDER BY d.ngaytao DESC""")
+                  sample=cur.fetchall()
+                  stats={'sample':len(sample),'ahl_price_found':0,'ahl_match':0,'anco_match':0,'both_different':0,'fees_explain_gianhap':0,'price_missing':0}
+                  for d in sample:
+                      if not d['md_banggia_id']:stats['price_missing']+=1;continue
+                      cur.execute("""SELECT TOP(1) gp.gia
+                        FROM dbo.md_giasanpham gp
+                        JOIN dbo.md_phienbangia pb ON pb.md_phienbangia_id=gp.md_phienbangia_id
+                        WHERE gp.md_banggia_id=%s AND gp.md_sanpham_id=%s
+                        AND gp.hoatdong=1 AND pb.hoatdong=1
+                        AND pb.ngay_hieuluc<=COALESCE(%s,GETDATE())
+                        ORDER BY pb.ngay_hieuluc DESC, gp.ngaycapnhat DESC""",
+                        (d['md_banggia_id'],d['md_sanpham_id'],d['ngaytao']))
+                      p=cur.fetchone()
+                      if not p or p['gia'] is None:stats['price_missing']+=1;continue
+                      stats['ahl_price_found']+=1
+                      pg=float(p['gia']);ahl=float(d['giadoichieu'] or 0);anco=float(d['gianhap'] or 0)
+                      if abs(pg-ahl)<=0.0001:stats['ahl_match']+=1
+                      if abs(pg-anco)<=0.0001:stats['anco_match']+=1
+                      if abs(ahl-anco)>0.0001:stats['both_different']+=1
+                      if abs((anco-ahl)-float(d['phi'] or 0)-float(d['phidg'] or 0))<=0.0001:stats['fees_explain_gianhap']+=1
+                  print('SAMPLE_PRICE_COMPARISON='+','.join(f'{k}={v}' for k,v in stats.items()))
+              con.rollback()
+          finally:con.close()
+          token=os.environ['AZURE_DEVOPS_PAT']
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+token).encode()).decode()
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER','clone','--quiet','--depth=1','--branch','master','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=360)
+              if p.returncode:raise RuntimeError('AZURE_CLONE_FAILED')
+              print('AZURE_SHA='+subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip())
+              sources={
+                'eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx':[(210,231)],
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx':[(325,358)],
+                'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx':[(715,753)],
+                'eman_ver3/Controller/JQGridModify/JQGridMD_01_DDSDHTNJQGSModify.ashx':[(112,141)]
+              }
+              for rel,ranges in sources.items():
+                  path=root/rel
+                  if not path.exists():print('SOURCE_MISSING='+rel);continue
+                  ls=path.read_text(encoding='utf-8-sig',errors='replace').splitlines()
+                  print('SOURCE_CONTEXT='+rel)
+                  for a,b in ranges:
+                      for line_no in range(a,min(b,len(ls))+1):
+                          line=ls[line_no-1].strip()
+                          if not line:continue
+                          # Never print secrets, connection strings, URLs or request arguments.
+                          if re.search(r'(?i)(password|secret|token|connectionstring|api.?key|authorization|http://|https://)',line):continue
+                          # Replace literal text to avoid disclosing business names and values.
+                          line=re.sub(r'@"[^"]*"|"(?:\\.|[^"\\])*"|\\x27(?:\\.|[^\\x27\\])*\\x27','"REDACTED"',line)
+                          print(f'  {line_no}: {line[:240]}')
+              print('STAGE1B=COMPLETE')
+          PY
