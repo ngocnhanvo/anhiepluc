@@ -26,7 +26,10 @@ jobs:
               print('DEV_SHA='+subprocess.check_output(['git','rev-parse','HEAD'],cwd=base,text=True).strip())
               f=base/'eman_ver3/js/VNN_script/User_GridFormatter.js'
               if not f.exists():raise RuntimeError('FORMATTER_FILE_MISSING')
-              s=f.read_text(encoding='utf-8-sig')
+              raw=f.read_bytes()
+              codec='utf-16' if raw.startswith((b'\\xff\\xfe',b'\\xfe\\xff')) else 'utf-8-sig'
+              s=raw.decode(codec)
+              print('FORMATTER_ENCODING='+codec)
               print('FORMATTER_BYTES='+str(len(s.encode())))
               print('FORMATTER_HEAD='+repr(s[:10000]))
               print('FORMATTER_TAIL='+repr(s[-11000:]))
