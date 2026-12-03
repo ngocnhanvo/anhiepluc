@@ -1,0 +1,128 @@
+name: AHL stage3 preflight both prices before importing ANCO order
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage3-preflight.yml]
+permissions:
+  contents: read
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Add read-only preflight before any SQL import or trigger change
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=420)
+              if p.returncode:raise RuntimeError('AZURE_GIT_FAILED_'+str(args[0]))
+              return p.stdout.strip()
+          branch='feature/ahl-anco-price-compare-20261203'
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              git('clone','--quiet','--depth=1','--branch',branch,'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              parent=git('rev-parse','HEAD',cwd=root)
+              if parent!='ead976b221e88af2557e8a036817ded34fefba5a':
+                  raise RuntimeError('STAGE4_FEATURE_SHA_CHANGED')
+              path=root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx'
+              raw=path.read_bytes()
+              lines=raw.splitlines(keepends=True)
+              method=[i for i,l in enumerate(lines) if b'void CA01DSAncotradingMD00DSDHJQGS_MD00TatCaDonHang(' in l]
+              if len(method)!=1:raise RuntimeError('RECEIVE_METHOD_NOT_UNIQUE')
+              start=method[0]
+              end=next((i for i in range(start+1,len(lines)) if b'public void add(' in lines[i]),None)
+              if end is None:raise RuntimeError('RECEIVE_METHOD_END_MISSING')
+              window=lines[start:end]
+              foreach=[i for i,l in enumerate(window) if b'foreach (c_danhsachdathang dsdh1 in ' in l]
+              if len(foreach)!=1:raise RuntimeError('RECEIVE_FOREACH_NOT_UNIQUE')
+              pos=start+foreach[0]
+              if b'ANCO_PRICE_PREFLIGHT_V1' in raw:raise RuntimeError('PREFLIGHT_ALREADY_PRESENT')
+              source=lines[pos].decode('utf-8-sig').strip()
+              if not source.startswith('foreach (c_danhsachdathang dsdh1 in '):
+                  raise RuntimeError('RECEIVE_LOOP_SHAPE_CHANGED')
+              preLoop=source.replace('c_danhsachdathang dsdh1 in ','c_danhsachdathang priceOrder in ',1)
+              nl=b'\r\n' if lines[pos].endswith(b'\r\n') else b'\n'
+              spaces=lines[pos][:len(lines[pos])-len(lines[pos].lstrip())]
+              body=[
+                '// ANCO_PRICE_PREFLIGHT_V1: reject all selected invalid orders before any insert, state update or trigger change.',
+                'string priceValidationErrors = "";',
+                preLoop,
+                '{',
+                '    if (!priceOrder.ngaytao.HasValue)',
+                '    {',
+                '        priceValidationErrors += "<div style=\\'color:red\\'>Lỗi: Đơn hàng thiếu ngày tạo để tra giá AHL.</div>";',
+                '        continue;',
+                '    }',
+                '    int lineCount = 0;',
+                '    using (SqlConnection checkCnn = new SqlConnection(VNN_VariablePublic.connectString_Anco(db)))',
+                '    using (SqlCommand checkCmd = new SqlCommand(',
+                '        @"SELECT sp.ma_sanpham, ds.gianhap',
+                '          FROM c_dongdsdh ds',
+                '          LEFT JOIN md_sanpham sp ON sp.md_sanpham_id=ds.md_sanpham_id',
+                '          WHERE ds.c_danhsachdathang_id=@orderId AND ds.sl_conlai>0", checkCnn))',
+                '    {',
+                '        checkCmd.Parameters.AddWithValue("@orderId", priceOrder.c_danhsachdathang_id);',
+                '        checkCnn.Open();',
+                '        using (SqlDataReader sourceRows = checkCmd.ExecuteReader())',
+                '        {',
+                '            while (sourceRows.Read())',
+                '            {',
+                '                lineCount++;',
+                '                string sourceCode = Convert.ToString(sourceRows["ma_sanpham"]);',
+                '                string safeCode = System.Web.HttpUtility.HtmlEncode(sourceCode);',
+                '                decimal sourcePrice = sourceRows["gianhap"] == DBNull.Value ? 0 : Convert.ToDecimal(sourceRows["gianhap"]);',
+                '                if (sourcePrice <= 0)',
+                '                    priceValidationErrors += "<div style=\\'color:red\\'>Lỗi: Mã hàng " + safeCode + " thiếu Giá ANCO hoặc Giá ANCO bằng 0.</div>";',
+                '                var ahlProduct = db.md_sanpham.Where(s => s.ma_sanphamcu == sourceCode).FirstOrDefault();',
+                '                if (ahlProduct == null)',
+                '                {',
+                '                    priceValidationErrors += "<div style=\\'color:red\\'>Lỗi: Không tìm thấy mã hàng AHL tương ứng " + safeCode + ".</div>";',
+                '                    continue;',
+                '                }',
+                '                var day = priceOrder.ngaytao.Value.ToString("yyyy-MM-dd");',
+                '                var priceSql = string.Format(@"SELECT ISNULL([dbo].[GET_GiaBanSPtheoNgay](N\\'{0}\\',N\\'ANCOTRADING\\',N\\'{1}\\'),0)", ahlProduct.md_sanpham_id, day);',
+                '                decimal ahlPrice = Convert.ToDecimal(Mbg.Data.SqlClient.SqlHelper.ExecuteScalar(priceSql));',
+                '                if (ahlPrice <= 0)',
+                '                    priceValidationErrors += "<div style=\\'color:red\\'>Lỗi: Mã hàng " + safeCode + " chưa có Giá AHL cho ANCO Trading.</div>";',
+                '            }',
+                '        }',
+                '    }',
+                '    if (lineCount == 0)',
+                '        priceValidationErrors += "<div style=\\'color:red\\'>Lỗi: Đơn hàng không có dòng hàng còn số lượng để tiếp nhận.</div>";',
+                '}',
+                'if (priceValidationErrors.Length > 0)',
+                '{',
+                '    context.Response.Write(priceValidationErrors);',
+                '    return;',
+                '}'
+              ]
+              block=b''.join(spaces+line.encode('utf-8')+nl for line in body)
+              lines[pos]=block+lines[pos]
+              result=b''.join(lines)
+              altered=result.decode('utf-8-sig',errors='replace')
+              begin=altered.index('public void CA01DSAncotradingMD00DSDHJQGS_MD00TatCaDonHang(')
+              finish=altered.index('public void add(',begin)
+              methodText=altered[begin:finish]
+              if methodText.count('ANCO_PRICE_PREFLIGHT_V1')!=1:raise RuntimeError('PREFLIGHT_COUNT')
+              if not(methodText.index('ANCO_PRICE_PREFLIGHT_V1') < methodText.index('foreach (c_danhsachdathang dsdh1 in ') < methodText.index('sql_insert +=') < methodText.index('ALTER TABLE c_danhsachdathang DISABLE TRIGGER')):
+                  raise RuntimeError('PREFLIGHT_NOT_BEFORE_ALL_WRITES')
+              for expected in ('sourcePrice <= 0','ahlPrice <= 0','priceValidationErrors.Length > 0','GET_GiaBanSPtheoNgay','ANCOTRADING'):
+                  if expected not in methodText:raise RuntimeError('PREFLIGHT_MISSING_'+expected)
+              path.write_bytes(result)
+              git('config','user.name','AHL price stage implementation',cwd=root)
+              git('config','user.email','ahl-price-stage@users.noreply.github.com',cwd=root)
+              git('config','core.whitespace','cr-at-eol',cwd=root)
+              git('add','--',str(path.relative_to(root)),cwd=root)
+              git('diff','--cached','--check',cwd=root)
+              git('commit','-m','fix: preflight both imported and AHL prices before ANCO order receipt',cwd=root)
+              sha=git('rev-parse','HEAD',cwd=root)
+              git('push','origin','HEAD:refs/heads/'+branch,cwd=root)
+              print('ANCO_RECEIVE_PREFLIGHT_COMMIT='+sha)
+              print('PARENT_STAGE4='+parent)
+              print('BEFORE_ANY_MUTATION_STATIC_CHECK=PASS')
+              print('PRODUCTION_DEPLOYED=NO')
+          PY
