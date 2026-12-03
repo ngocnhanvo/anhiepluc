@@ -32,13 +32,14 @@ jobs:
               if master!='611b03943449c0396e75c830e9ac3e137cf5adda':
                   raise RuntimeError('MASTER_CHANGED')
               head=git('rev-parse','HEAD',cwd=root)
-              if head!='520d04b8cb3ed166fbe98414a6e95963a398c7c6':
+              if head!='5caebcbb8f3925cd2fd971b11ec4d91fe6e179b7':
                   raise RuntimeError('FEATURE_CHANGED')
               files=git('diff','--name-only',master,head,cwd=root).splitlines()
               allowed={
                 'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx',
                 'eman_ver3/Controller/JQGridModify/JQGridMD_00_TatCaDonHangModify.ashx',
-                'scripts/migrations/ahl-anco-price-grid-columns.sql'
+                'scripts/migrations/ahl-anco-price-grid-columns.sql',
+                'eman_ver3/js/Module_script/MD_00_DSDHJQGS.js'
               }
               if set(files)!=allowed:raise RuntimeError('UNEXPECTED_FEATURE_DIFF_FILES:'+str(files))
               parser=Parser(Language(tree_sitter_c_sharp.language()))
@@ -77,6 +78,13 @@ jobs:
               assert 'sourcePrice <= 0' in b and 'ahlPrice <= 0' in b
               assert b.index('ANCO_PRICE_PREFLIGHT_V1') < b.index('sql_insert +=')
               assert 'WHERE ds.c_danhsachdathang_id=@orderId' in b
+              assert 's.ma_sanpham == sourceCode' in b
+              assert 's.ma_sanphamcu == sourceCode' not in b
               print('DIFF_SCOPE=PASS; FEATURE_SHA='+head)
-              print('C_SHARP_SYNTAX_REGRESSION=PASS')
+              js=(root/'eman_ver3/js/Module_script/MD_00_DSDHJQGS.js').read_bytes()
+              assert js.startswith(b'\\xff\\xfe') or js.startswith(b'\\xfe\\xff')
+              assert 'function AHL_ANCO_PriceAlertFormatter' in js.decode('utf-16')
+              migration=(root/'scripts/migrations/ahl-anco-price-grid-columns.sql').read_text(encoding='utf-8-sig')
+              assert migration.count('AHL_ANCO_PriceAlertFormatter')==2
+              print('C_SHARP_SYNTAX_REGRESSION=PASS; UTF16_JS_AND_SQL_FORMATTER=PASS')
           PY
