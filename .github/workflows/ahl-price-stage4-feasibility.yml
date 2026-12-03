@@ -1,0 +1,48 @@
+name: AHL stage4 column insert feasibility read-only
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage4-feasibility.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Inspect only structural metadata on SQL clone
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+        run: |
+          python - <<'PY'
+          import os,re,pymssql
+          db=os.environ['DB_DATABASE']
+          if not re.search(r'31[.]10[.]26|clone|test|backup|copy',db,re.I):raise RuntimeError('REFUSE_NON_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:');port=1433
+          if ',' in host:
+              a,b=host.rsplit(',',1)
+              if b.isdigit():host,port=a,int(b)
+          c=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=45,autocommit=False,as_dict=True)
+          try:
+              with c.cursor() as q:
+                  q.execute("""SELECT COLUMN_NAME,DATA_TYPE,CHARACTER_MAXIMUM_LENGTH,IS_NULLABLE,COLUMN_DEFAULT
+                    FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME='ad_column' ORDER BY ORDINAL_POSITION""")
+                  for x in q.fetchall():print('AD_COLUMN_FIELD='+','.join(str(k)+'='+str(v)[:100] for k,v in x.items()))
+                  q.execute("""SELECT TOP(3) LEN(ad_column_id) AS idlength,ma_module,ma_menu,ma_column,
+                    formatter,align,width,ma_edittype,hoatdong,
+                    sapxep,index_cot,fixed,important,key_cot,hidden,editable
+                    FROM dbo.ad_column WHERE ma_module='MD_01_DDSDHJQGS'
+                    AND ma_column IN ('giadoichieu','chenhlechgia','chenhlechphi')
+                    ORDER BY ma_column""")
+                  for x in q.fetchall():print('TEMPLATE='+','.join(str(k)+'='+str(v).replace('\n',' ')[:100] for k,v in x.items()))
+                  q.execute("""SELECT COUNT(*) AS n,MAX(TRY_CONVERT(int,sapxep)) AS maxorder
+                    FROM dbo.ad_column WHERE ma_module='MD_01_DDSDHJQGS' AND ma_menu='MN_01_DSDHJQGS'""")
+                  print('COLORDER='+str(q.fetchone()))
+                  q.execute("SELECT name, is_unique, type_desc FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.ad_column') AND is_unique=1")
+                  for x in q.fetchall():print('UNIQUE_INDEX='+str(x))
+              c.rollback()
+          finally:c.close()
+          PY
