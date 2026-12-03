@@ -162,3 +162,33 @@ Master SHA \`611b03943449c0396e75c830e9ac3e137cf5adda\`.
 - Stage 4: xác nhận grid là metadata-driven theo table `ad_column`. Cần thiết kế migration có điều kiện trong DB clone và kiểm tra source handler `JQGridMD_01_DDSDHJQGSLoad.ashx`; hiện chưa thêm cột sản phẩm mới lên UI/production.
 
 **Mốc nghiệm thu chưa đạt**: bước Nhận hàng trực tiếp, chặn toàn bộ thiếu/0 trước ghi dữ liệu, cột Giá ANCO và chênh lệch mới, các test regression. Chỉ chuyển sang master khi toàn bộ pass trên môi trường test.
+
+
+## 10. Stage 3 preflight / Stage 4 grid migration checkpoint — 2026-12-03
+
+**Azure feature HEAD:** `520d04b8cb3ed166fbe98414a6e95963a398c7c6` trên nhánh `feature/ahl-anco-price-compare-20261203` (chưa merge/deploy production).
+
+### Stage 3 — trước Nhận hàng
+
+- Azure commit `520d04b8cb3ed166fbe98414a6e95963a398c7c6` bổ sung `ANCO_PRICE_PREFLIGHT_V1` ngay trước vòng `foreach` xử lý các đơn được chọn trong `JQGridMD_00_TatCaDonHangModify.ashx`.
+- Preflight đọc trực tiếp SQL nguồn ANCO bằng tham số `@orderId` và duyệt tất cả các dòng còn số lượng. Bắt lỗi `gianhap <=0`, mã hàng AHL không ánh xạ được, ngày tạo đơn thiếu, bảng giá AHL `ANCOTRADING` không có giá dương, hoặc đơn không có dòng hàng nhận. Preflight hoàn thành trên toàn bộ các đơn được chọn **trước** bất kỳ INSERT / UPDATE / DISABLE TRIGGER nào; nếu lỗi thì trả thông báo và `return`.
+- Nhánh triển khai `JQGridMD_00_DSDHJQGSModify.ashx` tiếp tục kiểm tra cả hai nguồn giá, có transaction rollback nếu lỗi; chỉ cảnh báo nếu hai giá dương không khớp.
+- **Giới hạn:** mới qua static assertion/kiểm tra diff, chưa biên dịch toàn bộ WebForms legacy hoặc kiểm thử thực hiện Nhận hàng trên UI test. SQL raw của luồng cũ có thao tác bật/tắt trigger, phải chạy test hồi quy trước triển khai.
+
+### Stage 4 — cột giá mới
+
+- Metadata chuẩn `ad_column` của module `MD_01_DDSDHJQGS`, menu `MN_01_DSDHJQGS`: `giadoichieu` = Giá AHL, formatter `vnn_number`; `chenhlechgia` vẫn hiển thị `Giá + Phí + CPĐG`.
+- Migration `scripts/migrations/ahl-anco-price-grid-columns.sql` đã đưa lên Azure feature ở commit `ead976b221e88af2557e8a036817ded34fefba5a`:
+  - `giaanco`, `index_cot=dsdh.gianhap`, nhãn `Giá ANCO`.
+  - `lechgiaancoahl`, biểu thức `ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)`, nhãn `Chênh lệch ANCO - AHL`.
+  - Hai cột chỉ đọc, số có formatter `vnn_number`; giữ cột `chenhlechgia` cũ nguyên vẹn.
+- CI SQL clone run `47107519067`: chạy migration hai lần trong transaction thành công, xác minh đúng hai cột / nguồn `index_cot`; rollback xong số cột mới trở về 0. `CLONE_ROLLBACK_VERIFIED=PASS`; không ghi DB lâu dài.
+- **Giới hạn:** chưa áp migration lên clone để mở màn hình thật và chưa hoàn thành cơ chế tô đỏ UI; không coi Stage 4 hoàn tất cho tới khi kiểm thử bản triển khai trên môi trường test. Javascript `MD_00_DSDHJQGS.js` không có handler rõ ràng cho detail grid, cần dò cơ chế tạo jqGrid chung để gắn màu.
+
+### Vòng kiểm thử còn thiếu
+
+1. Chạy build/test C# trên source feature, đối chiếu diff đúng phạm vi.
+2. Clone DB + deployment trên AHL test tách biệt production, thử trường hợp giá ANCO/AHL thiếu hoặc 0 tại cả hai điểm Nhận hàng và Triển khai; kiểm chứng không có ghi một phần.
+3. Tô đỏ chênh lệch/thiếu giá ở jqGrid detail; đảm bảo khác giá dương vẫn nhận được.
+4. Regression báo cáo/công nợ/giá nhập và các đơn tự nhập; kế hoạch rollback.
+5. Tuyệt đối không merge Azure `master` hoặc ghi DB production trước khi nghiệm thu.
