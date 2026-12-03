@@ -1,0 +1,62 @@
+name: AHL local UAT apply price grid metadata to clone
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-local-uat-apply-grid.yml']
+permissions:
+  contents: read
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pip install -q 'pymssql>=2.3,<3'
+      - name: Apply only the two comparison columns to verified clone
+        env:
+          DB_SERVER: ${{ secrets.ANHIEPLUC_SQL_SERVER }}
+          DB_DATABASE: ${{ secrets.ANHIEPLUC_SQL_DATABASE }}
+          DB_USER: ${{ secrets.ANHIEPLUC_SQL_USER }}
+          DB_PASSWORD: ${{ secrets.ANHIEPLUC_SQL_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import os,pathlib,pymssql
+          db=os.environ['DB_DATABASE']
+          if db.lower()!='emananhiepluc.31.10.26':raise RuntimeError('REFUSE_NON_CLONE')
+          host=os.environ['DB_SERVER'].removeprefix('tcp:');port=1433
+          if ',' in host:
+              h,p=host.rsplit(',',1)
+              if p.isdigit():host,port=h,int(p)
+          conn=pymssql.connect(server=host,port=port,user=os.environ['DB_USER'],password=os.environ['DB_PASSWORD'],database=db,login_timeout=18,timeout=60,autocommit=False,as_dict=True)
+          try:
+              with conn.cursor() as q:
+                  q.execute("SELECT DB_NAME() AS n")
+                  if q.fetchone()['n'].lower()!=db.lower():raise RuntimeError('WRONG_DB')
+                  q.execute("""SELECT COUNT(*) AS n FROM dbo.ad_column WHERE ma_module='MD_01_DDSDHJQGS' AND ma_menu='MN_01_DSDHJQGS'
+                    AND ma_column IN ('giaanco','lechgiaancoahl')""")
+                  before=q.fetchone()['n']
+                  if before not in (0,2):raise RuntimeError('PARTIAL_SCHEMA_MANUAL_REVIEW_REQUIRED')
+                  if before==2:
+                      print('GRID_ALREADY_APPLIED=YES')
+                  else:
+                      sql=pathlib.Path('scripts/migrations/ahl-anco-price-grid-columns.sql').read_text(encoding='utf-8-sig')
+                      if sql.count('AHL_ANCO_PriceAlertFormatter')!=2:raise RuntimeError('FORMATTER_VERSION_MISMATCH')
+                      q.execute(sql)
+                  q.execute("""SELECT ma_column,index_cot,formatter,hoatdong FROM dbo.ad_column
+                    WHERE ma_module='MD_01_DDSDHJQGS' AND ma_menu='MN_01_DSDHJQGS'
+                    AND ma_column IN ('giaanco','lechgiaancoahl')""")
+                  rows={r['ma_column']:r for r in q.fetchall()}
+                  expected={'giaanco':'dsdh.gianhap','lechgiaancoahl':'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)'}
+                  if set(rows)!=set(expected):raise RuntimeError('GRID_MIGRATION_ROWS_INVALID')
+                  for k,source in expected.items():
+                      r=rows[k]
+                      if r['index_cot'].lower()!=source.lower() or r['formatter']!='AHL_ANCO_PriceAlertFormatter' or not r['hoatdong']:
+                          raise RuntimeError('GRID_MIGRATION_COLUMN_INVALID_'+k)
+                  conn.commit()
+                  print('CLONE_ONLY_COMMITTED=YES')
+                  print('GRID_COLUMNS_NOW=2')
+                  print('WEB_CONFIG_UNTOUCHED=YES')
+          finally:
+              conn.rollback()
+              conn.close()
+          PY
