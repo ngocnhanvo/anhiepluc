@@ -82,7 +82,7 @@ jobs:
               assert 's.ma_sanphamcu == sourceCode' not in b
               print('DIFF_SCOPE=PASS; FEATURE_SHA='+head)
               js=(root/'eman_ver3/js/Module_script/MD_00_DSDHJQGS.js').read_bytes()
-              assert js.startswith(b'\\xff\\xfe') or js.startswith(b'\\xfe\\xff')
+              assert js.startswith(b'\xff\xfe') or js.startswith(b'\xfe\xff')
               assert 'function AHL_ANCO_PriceAlertFormatter' in js.decode('utf-16')
               migration=(root/'scripts/migrations/ahl-anco-price-grid-columns.sql').read_text(encoding='utf-8-sig')
               assert migration.count('AHL_ANCO_PriceAlertFormatter')==2
