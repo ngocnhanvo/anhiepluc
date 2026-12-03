@@ -1,0 +1,51 @@
+name: AHL stage4 commit tested grid migration to Azure feature
+on:
+  push:
+    paths: [.github/workflows/ahl-price-stage4-commit.yml]
+permissions:
+  contents: read
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Commit tested grid metadata SQL without changing master
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib
+          token=os.environ['AZURE_DEVOPS_PAT']
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+token).encode()).decode()
+          def git(*args,cwd=None):
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,stderr=subprocess.PIPE,stdout=subprocess.PIPE,text=True,timeout=360)
+              if p.returncode:raise RuntimeError('AZURE_GIT_'+str(args[0])+'_FAILED')
+              return p.stdout.strip()
+          script=pathlib.Path('scripts/migrations/ahl-anco-price-grid-columns.sql')
+          source=script.read_bytes()
+          if b'giaanco' not in source or b'lechgiaancoahl' not in source or b'RAISERROR' not in source:
+              raise RuntimeError('GRID_MIGRATION_UNRECOGNIZED')
+          branch='feature/ahl-anco-price-compare-20261203'
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'src'
+              git('clone','--quiet','--depth=1','--branch',branch,'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              parent=git('rev-parse','HEAD',cwd=root)
+              if parent!='14743fef3c4fd26905a7e854e442c1c63dc813d4':
+                  raise RuntimeError('STAGE3_FEATURE_SHA_CHANGED')
+              dst=root/'scripts/migrations/ahl-anco-price-grid-columns.sql'
+              if dst.exists():raise RuntimeError('SQL_MIGRATION_ALREADY_EXISTS')
+              dst.parent.mkdir(parents=True,exist_ok=True)
+              dst.write_bytes(source)
+              git('config','user.name','AHL price stage implementation',cwd=root)
+              git('config','user.email','ahl-price-stage@users.noreply.github.com',cwd=root)
+              git('add','--','scripts/migrations/ahl-anco-price-grid-columns.sql',cwd=root)
+              git('diff','--cached','--check',cwd=root)
+              git('commit','-m','feat: stage AHL ANCO comparison grid columns migration',cwd=root)
+              sha=git('rev-parse','HEAD',cwd=root)
+              git('push','origin','HEAD:refs/heads/'+branch,cwd=root)
+              print('AZURE_STAGE4_COMMIT='+sha)
+              print('PARENT_STAGE3='+parent)
+              print('PRODUCTION_DEPLOYED=NO')
+          PY
