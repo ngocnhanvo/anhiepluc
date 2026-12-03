@@ -4,6 +4,16 @@
 -- Never rename the existing chenhlechgia ("Giá + Phí + CPĐG") column.
 
 SET NOCOUNT ON;
+
+-- Repair legacy rows that were inserted before mota was added to this migration.
+-- Preserve explicitly configured nonempty expressions.
+UPDATE dbo.ad_column SET mota = N'dsdh.gianhap'
+WHERE ma_menu=N'MN_01_DSDHJQGS' AND ma_module=N'MD_01_DDSDHJQGS'
+  AND ma_column=N'giaanco' AND (mota IS NULL OR LTRIM(RTRIM(mota))=N'');
+UPDATE dbo.ad_column SET mota = N'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)'
+WHERE ma_menu=N'MN_01_DSDHJQGS' AND ma_module=N'MD_01_DDSDHJQGS'
+  AND ma_column=N'lechgiaancoahl' AND (mota IS NULL OR LTRIM(RTRIM(mota))=N'');
+
 IF (SELECT COUNT(*) FROM dbo.ad_column
     WHERE ma_module=N'MD_01_DDSDHJQGS' AND ma_menu=N'MN_01_DSDHJQGS'
       AND ma_column=N'giadoichieu' AND hoatdong=1) <> 1
@@ -18,10 +28,10 @@ BEGIN
     INSERT INTO dbo.ad_column
     (ad_column_id,ad_module_id,ma_menu,ma_module,ma_column,ten_column,
      fixed,index_cot,width,key_cot,hidden,formatter,align,label,editable,
-     important,editrules,sapxep,hoatdong)
+     important,editrules,mota,sapxep,hoatdong)
     SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),ad_module_id,ma_menu,ma_module,
       N'giaanco',N'Giá ANCO',fixed,N'dsdh.gianhap',N'100',N'false',N'false',
-      N'AHL_ANCO_PriceAlertFormatter',N'right',N'Giá ANCO',N'false',N'false',N'1',
+      N'AHL_ANCO_PriceAlertFormatter',N'right',N'Giá ANCO',N'false',N'false',N'1',N'dsdh.gianhap',
       RIGHT(REPLICATE('0',10)+CONVERT(varchar(10),
         CONVERT(int,(SELECT MAX(sapxep) FROM dbo.ad_column
                      WHERE ma_module=N'MD_01_DDSDHJQGS'))+1),10),1
@@ -35,12 +45,12 @@ BEGIN
     INSERT INTO dbo.ad_column
     (ad_column_id,ad_module_id,ma_menu,ma_module,ma_column,ten_column,
      fixed,index_cot,width,key_cot,hidden,formatter,align,label,editable,
-     important,editrules,sapxep,hoatdong)
+     important,editrules,mota,sapxep,hoatdong)
     SELECT REPLACE(CONVERT(varchar(36),NEWID()),'-',''),ad_module_id,ma_menu,ma_module,
       N'lechgiaancoahl',N'Chênh lệch ANCO - AHL',fixed,
       N'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)',N'135',
       N'false',N'false',N'AHL_ANCO_PriceAlertFormatter',N'right',N'Chênh lệch ANCO - AHL',
-      N'false',N'false',N'1',
+      N'false',N'false',N'1',N'ISNULL(dsdh.gianhap,0)-ISNULL(dsdh.giadoichieu,0)',
       RIGHT(REPLICATE('0',10)+CONVERT(varchar(10),
         CONVERT(int,(SELECT MAX(sapxep) FROM dbo.ad_column
                      WHERE ma_module=N'MD_01_DDSDHJQGS'))+1),10),1
