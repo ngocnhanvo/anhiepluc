@@ -30,6 +30,12 @@ jobs:
               q.execute("""SELECT ma_column,mota,index_cot,formatter,ma_module,ma_menu,hoatdong,hidden,editable,ten_column,label, sapxep FROM dbo.ad_column
                 WHERE ma_module='MD_01_DDSDHJQGS' AND ma_column IN ('giaanco','lechgiaancoahl','giadoichieu','chenhlechgia') ORDER BY sapxep""")
               for row in q.fetchall():print('COL '+repr(row))
+              q.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME='ad_module' ORDER BY ORDINAL_POSITION")
+              print('AD_MODULE_FIELDS='+','.join(x['COLUMN_NAME'] for x in q.fetchall()))
+              q.execute("SELECT * FROM dbo.ad_module WHERE ma_module IN ('MD_01_DDSDHJQGS','MD_00_DSDHJQGS')")
+              for x in q.fetchall():
+                for k,v in x.items():
+                  if any(t in k.lower() for t in ['sql','table','ten_module','ma_module','moduletk']):print('MODULE_FIELD='+str(x.get('ma_module'))+';'+k+'='+str(v)[:300])
             con.rollback()
           finally:con.close()
           PY
