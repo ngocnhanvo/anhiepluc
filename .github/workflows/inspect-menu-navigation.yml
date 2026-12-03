@@ -50,5 +50,22 @@ jobs:
                 print('DEF_SNIPPET_BEGIN')
                 print(frag)
                 print('DEF_SNIPPET_END')
+            # PRICE_UI_ROUTE_SCAN_V1
+            needles=['gridMD_00_DSDHJQGS','gridMD_01_DDSDHJQGS','JQGridMD_00_DSDHJQGS','MD_00_TatCaDonHang','MD_00_DSDH']
+            for file in root.rglob('*'):
+              if not file.is_file() or '.git' in file.parts: continue
+              try:
+                if file.stat().st_size>4_000_000: continue
+                txt=file.read_text(encoding='utf-8-sig',errors='replace')
+              except: continue
+              for needle in needles:
+                if needle not in txt: continue
+                lines=txt.splitlines()
+                hits=[i for i,line in enumerate(lines) if needle in line]
+                print('PRICE_UI_FILE='+str(file.relative_to(root))+'; NEEDLE='+needle+'; LINES='+','.join(str(i+1) for i in hits[:20]))
+                for i in hits[:8]:
+                  frag=' | '.join(x.strip() for x in lines[max(0,i-2):min(len(lines),i+3)])
+                  frag=re.sub(r'(?i)(password|token|secret|key)\s*[:=]\s*["\'][^"\']+["\']',r'\1=[REDACTED]',frag)
+                  print('PRICE_UI_CONTEXT='+frag[:900])
             print('AHL_MENU_DEF_SCAN=COMPLETE')
           PY
