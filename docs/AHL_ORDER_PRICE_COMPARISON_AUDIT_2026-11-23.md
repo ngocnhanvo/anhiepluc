@@ -307,3 +307,23 @@ Master SHA \`611b03943449c0396e75c830e9ac3e137cf5adda\`.
 4. **Fresh browser grid.read after receipt** returned selected master `DSDH/3043/26`, `058/NY/PP-USA-26`, **Đã nhận**; detail `gridMD_01_DDSDHJQGS` selected row STT 10, **Đang hoạt động**, quantity **12**, Giá AHL **2,696,000**, Giá ANCO **2,717,900**, **Chênh lệch ANCO - AHL 21,900**. The UI values match independently queried clone SQL values.
 
 **Acceptance result:** Real *Nhận hàng* end-to-end for the single valid-price order 058: **PASS** (UI click + DB mutation + UI re-read). ANCO incoming price remained unchanged, AHL price populated, computed difference correct. No unintended additional order was selected. This result does **not** prove rejection/rollback for orders with missing or zero prices, visual computed CSS red color (not read from DOM), other cases of receipt/import, or downstream production/stock/shipment workflows. These remain separate UAT items. Do not deploy or merge into Azure `master` merely on the basis of the single successful test.
+
+
+## 16. Implemented early AHL-price snapshot on IIS clone — 2026-12-04 (pending new-order UAT)
+
+**Scope:** Windows local source `D:\HeThongs\anhiepluc\eman_ver3`, existing local checkout `dev` HEAD `5caebcbb`, SQL catalog `emanAnHiepLuc.31.10.26`. No Azure production/master push, no local `web.config` edit, no existing order rewrite. The local working tree contains the implementation; no claim of production deployment.
+
+**Changed local source files:**
+- `Controller/PublicFunction/API_GuiNhanDonHang.ashx`: `NhanDonHang` now snapshots `c_dongdsdh.giadoichieu` immediately during transfer import from the AHL `GET_GiaBanSPtheoNgay` UDF, matching imported code against `md_sanpham.ma_sanphamcu`, using customer `ANCOTRADING` and AHL order creation day (`ngaytao`). Retains imported `gianhap` and sets `chenhlechgia = gianhap - giadoichieu` within the existing EF transaction. If product or AHL price is missing, stores snapshot 0 for warning; missing incoming ANCO price is also treated as 0, without discarding the incoming order.
+- `Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx`: `Nhận hàng` now preserves non-null snapshots, only evaluates original price UDF when `giadoichieu IS NULL` for legacy imports. Existing guards block AHL or ANCO price <= 0, existing rollback remains in place. Snapshot differences are warning-only.
+- Backup location outside site: `D:\HeThongs\local-agent\backups\ahl-early-price-20261204`.
+- Lessons recorded locally in `docs/AGENT_EXPERIMENTAL_LESSONS.md`, marker `AHL_EARLY_PRICE_SNAPSHOT_20261204`.
+
+**Fresh verification evidence:** private Windows self-hosted GitHub Actions run [47280462276](https://github.com/ngocnhanvo/windows-ai-bridge/actions/runs/47280462276) succeeded:
+- Two-file source patch static guards + `git -c core.whitespace=cr-at-eol diff --check`: PASS.
+- `GET /anhiepluc/Controller/PublicFunction/API_GuiNhanDonHang.ashx?oper=__ahl_compile_probe`: HTTP 200 without sending order data, verifying WebForms handler compiled and loaded.
+- Independent read-only SQL clone: known product `52-32400-S1-01` snapshot UDF yields `2696000` on `2026-12-04`; nonexistent product produces no row and thus new-code fallback 0; previously received PO 058 remains `DANHAN` with ANCO `2717900`, AHL `2696000`, delta `21900`.
+- Fresh Chrome UI grid on the existing received PO 058 still shows AHL 2,696,000, ANCO 2,717,900, difference 21,900. This is not a new-order import test.
+- One-off bridge audit/patch workflows were removed after verification; test logs and this checkpoint remain.
+
+**UAT not yet done:** a completely NEW order must be transferred from local/test ANCO to local/test AHL, then `Nhận hàng` tested with both valid and zero/missing prices, and CSS red warning computed from DOM. Do not claim end-to-end early-snapshot PASS or merge Azure `master` until this is completed.
