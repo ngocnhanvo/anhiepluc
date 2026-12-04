@@ -249,3 +249,16 @@ Master SHA \`611b03943449c0396e75c830e9ac3e137cf5adda\`.
 2. Cần xác minh bằng cách an toàn, không sửa `web.config`, rằng ứng dụng IIS lấy metadata từ **đúng DB clone**, hoặc kiểm tra cache `ad_column` của runtime hiện hành; không suy đoán nguyên nhân khi chưa có bằng chứng.
 3. Chỉ sau khi browser grid.schema thấy `giaanco`, `lechgiaancoahl` và format đúng, mới tiếp tục ca Nhận hàng/Hiệu lực thiếu giá/chênh lệch **trong môi trường test đã chứng minh cô lập production**.
 4. Không merge `dev` → `master`, không deploy production; luôn giữ `web.config` của dev và production bất biến.
+
+
+## 13. Nghiệm thu lại Agent / AHL 058 — 2026-12-04 (test, chưa nhận đơn)
+
+**Nguồn UI mới trong lượt:** Windows AI Bridge Issue #1, session `ahl-uat-lock-20261204`; GitHub Actions Windows runner `47272400831`.
+
+- Bridge `main` đã áp bản vá stale lock, Windows installer chạy thành công: 20/20 test Node.js PASS, PID Agent sau khởi động `22272`, TCP relay 17761 LISTEN, xác nhận Chrome đang kết nối. Lệnh `browser.bridge.status` mới trả `BROWSER_RELAY_RUNNING`; `agent.status` mới trả `ok`.
+- Trên tab **http://localhost/anhiepluc/MainPage.aspx**, thao tác đọc mới `browser.active` → `browser.controls` → `browser.grid.schema` → `browser.grid.read` (không dùng snapshot cũ): master `gridMD_00_DSDHJQGS`, detail `gridMD_01_DDSDHJQGS`. Hai cột `giaanco`, `lechgiaancoahl` đều có mặt trong schema.
+- Đơn `DSDH/3043/26` / `058/NY/PP-USA-26` còn trạng thái **Chưa nhận**, chi tiết STT 10, SL 12, Giá AHL UI = 0, Giá ANCO UI = 2.717.900, chênh lệch UI = 2.717.900, CPĐG = 21.900.
+- Đối chiếu với kiểm tra DB clone **trước lượt này** (GHA `47268181894`, `47268122264` lúc 04:39 UTC cùng ngày): `c_dongdsdh.giadoichieu IS NULL`, `gianhap=2717900`, `giachuan=2696000`; UDF `GET_GiaBanSPtheoNgay(md_sanpham_id,'ANCOTRADING',ngaylap)` trả **2.696.000**, tra theo đối tác cuối trả NULL. Giá chênh lệch đúng khi có Giá AHL là **21.900**; giá chênh lệch đang hiển thị trên UI là do `ISNULL(giadoichieu,0)` trước khi nhận hàng. Không được đánh đồng giá hiển thị 0 với việc UDF thiếu giá.
+- Web.config local source `D:\HeThongs\anhiepluc\eman_ver3\web.config` đã được workflow đọc *read-only* (GHA `47267329345`) và cấu hình database `emanAnHiepLuc.31.10.26`; chưa chứng minh độc lập ứng dụng IIS đang dùng chính file đó tại thời điểm nghiệm thu.
+- **Chưa bấm Nhận hàng/Hiệu lực**, chưa kiểm tra màu thực tế của ô, chưa kiểm tra lỗi giá 0/NULL và hồi quy sau nhận. Grid master là multiselect và khi đọc controls đang có **hai hàng được chọn**, nên tuyệt đối không kích hoạt chức năng nhận khi chưa bỏ chọn những đơn khác và xác minh DB runtime. Không thay đổi SQL / web.config / trạng thái chứng từ.
+- **Kết luận:** UAT Agent + Chrome + đọc grid PASS; UAT nghiệp vụ giá/nhận đơn chỉ PARTIAL. Cần xác minh màu DOM, nguồn DB runtime, hành vi cập nhật `giadoichieu` sau nhận, và guard giá thiếu/0 trước khi xét nghiệm thu toàn bộ.
