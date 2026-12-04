@@ -262,3 +262,34 @@ Master SHA \`611b03943449c0396e75c830e9ac3e137cf5adda\`.
 - Web.config local source `D:\HeThongs\anhiepluc\eman_ver3\web.config` đã được workflow đọc *read-only* (GHA `47267329345`) và cấu hình database `emanAnHiepLuc.31.10.26`; chưa chứng minh độc lập ứng dụng IIS đang dùng chính file đó tại thời điểm nghiệm thu.
 - **Chưa bấm Nhận hàng/Hiệu lực**, chưa kiểm tra màu thực tế của ô, chưa kiểm tra lỗi giá 0/NULL và hồi quy sau nhận. Grid master là multiselect và khi đọc controls đang có **hai hàng được chọn**, nên tuyệt đối không kích hoạt chức năng nhận khi chưa bỏ chọn những đơn khác và xác minh DB runtime. Không thay đổi SQL / web.config / trạng thái chứng từ.
 - **Kết luận:** UAT Agent + Chrome + đọc grid PASS; UAT nghiệp vụ giá/nhận đơn chỉ PARTIAL. Cần xác minh màu DOM, nguồn DB runtime, hành vi cập nhật `giadoichieu` sau nhận, và guard giá thiếu/0 trước khi xét nghiệm thu toàn bộ.
+
+
+## 14. Xác minh tiếp trên localhost — 2026-12-04 (read-only, chưa Nhận hàng)
+
+**Môi trường, tại thời điểm chạy các workflow GHA trong lượt này:**
+
+- GitHub self-hosted Windows Runner đọc IIS bằng `appcmd list vdir`, `Get-WebApplication`, và `applicationHost.config`: app `Default Web Site/anhiepluc` ánh xạ đúng `D:\HeThongs\anhiepluc\eman_ver3`, pool `DefaultAppPool`. Trên máy hiện source branch `dev`, commit rút gọn `5caebcbb`; cần lưu ý quy tắc dự án mới của người dùng là phát triển trên source local rồi đồng bộ `master`, không lập branch dev mới.
+- `web.config` tại đúng thư mục app có SQL catalog `emanAnHiepLuc.31.10.26` (test clone), kết nối SQL bằng cấu hình đó thành công, đơn `058/NY/PP-USA-26` xuất hiện đúng 1 lần. Không in, sửa hoặc đồng bộ secrets/web.config.
+- HTTP tải file JS `js/Module_script/MD_00_DSDHJQGS.js` và `js/VNN_script/User_GridFormatter.js` có SHA-256 khớp nguồn local. Probe file .txt đặt tạm trong root bị HTTP redirect về `/anhiepluc/Login.aspx` vì runner không có session đăng nhập; không phải bằng chứng sai root. Probe đã xóa. Log: workflow `47273610855`, `47274817689`.
+
+**UI thật (lượt này):**
+
+- Windows Agent trả `BROWSER_RELAY_RUNNING`, tab Chrome đang đăng nhập tại `http://localhost/anhiepluc/MainPage.aspx`.
+- Lúc đầu master `gridMD_00_DSDHJQGS` có **2 hàng selected**. `browser.click` vào một dòng không bỏ chọn hàng cũ (chỉ đổi detail). Đã điều hướng an toàn **Đơn hàng (Tự nhập) → Đơn hàng (Anco + Nexx)** bằng `browser.menu.open`, rồi đọc `browser.controls`: còn **1** master selected. `browser.grid.read` selected xác nhận chính xác `DSDH/3043/26`, `058/NY/PP-USA-26`, `Chưa nhận` và dòng chi tiết STT 10/SL 12/Giá AHL 0/Giá ANCO 2.717.900/chênh lệch hiển thị 2.717.900.
+- Không khẳng định màu đỏ DOM đã được đo trực quan. Source `User_GridFormatter.js` dòng 196–218 có `AHL_ANCO_PriceAlertFormatter`, thêm span `style="color:#d00;font-weight:bold"` khi giá thiếu/0 hoặc khác nhau; riêng file này đã chứng minh IIS phục vụ byte đúng. Mức này là **source + HTTP**, không phải screenshot/DOM style.
+- Không bấm `Nhận hàng`; Bridge hiện tại chưa liệt kê được action footer nhận hàng AHL trong giới hạn control, và đây là hành vi ghi dữ liệu. Sau bước điều hướng an toàn chỉ chọn một đơn 058.
+
+**DB + source trực tiếp mới (SQL clone, read-only):**
+
+- `c_dongdsdh` cho đơn 058: một dòng, `md_sanpham_id=52-32400-S1-01`, `sl_dathang=12`, `gianhap=2717900`, `giadoichieu=NULL`, `giachuan=2696000`.
+- Mã hàng `52-32400-S1-01` khớp **1** sản phẩm ở cả `md_sanpham.ma_sanpham` và `ma_sanphamcu`, **0** ở `md_sanpham_id`; do đó nhánh lookup cũ `ma_sanphamcu` trong handler tiếp nhận hiện tại vẫn match, **không có lỗi map sản phẩm trên đơn 058**.
+- `GET_GiaBanSPtheoNgay(...,'ANCOTRADING',h.ngaylap)` và cùng hàm với `h.ngaytao` đều trả **2.696.000**; `GET_PhiBanSPtheoNgay(...,h.so_po,h.ngaytao)` trả **7.500**. Giá chênh lệch kỳ vọng sau nhận là **21.900**. Header `trangthai=DAGUI`, `md_trangthai_id=SOANTHAO` tại thời điểm SELECT.
+- Helper BOM `App_Code/ClassCalling/Public.cs:getBOMHieuLuc` lựa `md_sanpham_bom` có đúng `md_sanpham_id`, `md_phanxuong_id` rỗng, `md_to_id` rỗng, `bom_donggoi` null/false, lấy `ngay_hieuluc` mới nhất. DB có **26** BOM liên quan sản phẩm, **7** BOM hợp điều kiện; bản được chọn theo SQL có `ngay_hieuluc=2025-07-22`, `hoatdong=True`. Điều này xác minh **BOM không rỗng** theo selector của handler.
+- Handler `JQGridMD_00_DSDHJQGSModify.ashx`, case `CA01DSAncotrading_MD00DSDHJQGS`: dòng 727–728 gán `giadoichieu` từ UDF theo `ANCOTRADING`; dòng 729–740 cảnh báo giá AHL/ANCO <=0; dòng 752 tính chênh; 768–770 đổi trạng thái và lưu, 789/792 commit/rollback. Đây là **kiểm tra source, chưa thực thi case**. Giá AHL UI = 0 trước Nhận hàng vì bản ghi `giadoichieu=NULL`; không thể kết luận lookup lỗi do trạng thái chưa nhận.
+- Logs read-only quan trọng: `47273999795`, `47274497323`, `47274583735`, `47274722811`, `47274817689`, `47274979405`, `47275085798`.
+
+**Kết luận/cổng nghiệm thu:**
+
+1. Đã PASS điều kiện môi trường test, định tuyến IIS → source, cấu hình DB clone, dữ liệu dòng đơn, mã sản phẩm, ngày hiệu lực bảng giá, phí và tồn tại BOM đủ điều kiện.
+2. Chưa PASS nghiệm thu nghiệp vụ *Nhận hàng* vì chưa kích hoạt handler qua UI, chưa xác minh transaction thực và giá sau nhận/hiệu lực hoặc nhận lỗi 0. Hiện tại vẫn `Chưa nhận`; không thay đổi DB, `web.config`, trạng thái chứng từ, production.
+3. Cần cơ chế thao tác footer AHL có guard an toàn trên Bridge, hoặc thao tác qua UI kiểm soát được chính xác đơn `DSDH/3043/26`, rồi SELECT và đọc lại UI ngay sau nhận. Không khẳng định hoàn tất trước bước này.
