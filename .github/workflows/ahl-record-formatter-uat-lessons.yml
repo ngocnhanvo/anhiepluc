@@ -1,0 +1,61 @@
+name: AHL record formatter UAT experimental lessons in Azure dev
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-record-formatter-uat-lessons.yml']
+permissions:
+  contents: read
+jobs:
+  document:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Update only source dev lessons
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python3 - <<'PY'
+          import base64,os,subprocess,tempfile,pathlib
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+           p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,capture_output=True,text=True,timeout=180)
+           if p.returncode:raise RuntimeError('GIT_'+str(args[0])+'_'+p.stderr[-350:])
+           return p.stdout.strip()
+          addition="""
+          ## Bài học thực nghiệm 04/12/2026 — Khắc phục formatter trùng và nghiệm thu Chrome
+          
+          **Môi trường:** AHL local site http://localhost/anhiepluc/; Azure DevOps source branch dev; DB test emanAnHiepLuc.31.10.26. Không sửa web.config, master hoặc production.
+          
+          1. **Chỉ một khai báo formatter.** AHL_ANCO_PriceAlertFormatter trước đây có cả trong eman_ver3/js/VNN_script/User_GridFormatter.js và eman_ver3/js/Module_script/MD_00_DSDHJQGS.js. Khi module nạp, hàm cũ trong module ghi đè hàm dùng chung. Hàm cũ HTML-escape kết quả vnn_number khiến ô hiện nguyên văn chuỗi span. Đã bỏ hàm trùng trong MD_00_DSDHJQGS.js, chỉ để bản chuẩn trong User_GridFormatter.js.
+          2. **vnn_number trả về HTML.** Mã trong GridFunction_Admin.js trả về span có title, không chỉ số. Khi custom formatter cần số thuần, bỏ markup nội bộ trước khi bọc cảnh báo; hiện sử dụng String(vnn_number(value, options)).replace(/<[^>]*>/g, ""). Giữ điều kiện cảnh báo giá thiếu, giá 0 hoặc giá lệch; giá lệch không chặn Nhận hàng.
+          3. **Định dạng số.** Với ad_column.formatter=vnn_number, và cả custom formatter gọi lại hàm này, cột formatoptions phải có nguyên nội dung: decimalSeparator:vnn_formatnumber()[0], thousandsSeparator: vnn_formatnumber()[1], decimalPlaces: 'auto', suffix:'' . Kiểm tra cả mota và index_cot, không chỉ formatter.
+          4. **Metadata SQL và JSON cache khác nhau.** Local App_Data/JsonData/ad_column.json có 54 metadata cột của MD_01_DDSDHJQGS sau thêm hai cột; hai formatoptions từng NULL. Sau thay DB clone phải xác minh cache IIS thực dùng. Trang Compile ở http://localhost:803/Compile chỉ thực sự biên dịch khi gọi POST /Compile/WriteObject000; HTTP 200 từ trang không phải xác nhận Compile hoàn tất.
+          5. **Bắt buộc reload đúng tab sau sửa JavaScript dùng chung.** Chuyển menu qua lại chưa chắc nạp lại hàm global. Bridge bổ sung browser.reload chỉ reload tab đã ghim khớp site; không gửi Ctrl+R tới Chrome foreground có thể khác tab AHL.
+          6. **Nghiệm thu Chrome thật 04/12/2026:** menu Quản lý kinh doanh -> Đơn hàng (Anco + Nexx); grid chi tiết gridMD_01_DDSDHJQGS có cột giaanco và lechgiaancoahl; đọc các cặp 420,200 vs 421,800 -> 1,600 và 286,700 vs 291,100 -> 4,400. Ô hiển thị số thuần, không còn HTML lộ ra. Lệnh browser.grid.read chỉ đọc văn bản, chưa chứng thực màu đỏ thực tế; kiểm thử Node đã xác nhận markup đỏ. Không thao tác Nhận hàng/Hiệu lực.
+          7. **Agent launcher:** Start-Local-Agent.cmd từng dùng file lock trong LOCALAPPDATA của người gọi và chỉ chờ 3 giây, có thể báo sai khi Scheduled Task chạy tài khoản khác. Sửa thành Test-Persistent-Agent.ps1 kiểm tra cổng 127.0.0.1:17761 và Node agent.mjs, có thể đợi tới 25 giây. Self-hosted runner xác thực Agent đang hoạt động.
+          
+          **Commit nguồn:** Azure dev sửa shared formatter 69eb268b417bc5cf808548098b8bdce5aa929fa3; bỏ formatter trùng 83662c6c1ebbdd020ace51d7d1ff0c8a021284cf.
+          """
+          with tempfile.TemporaryDirectory() as td:
+           root=pathlib.Path(td)/'src'
+           git('clone','--depth=1','--branch','dev','--quiet','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+           rel='docs/AGENT_EXPERIMENTAL_LESSONS.md'
+           p=root/rel
+           if not p.is_file():raise RuntimeError('LESSON_FILE_NOT_FOUND')
+           old=p.read_text(encoding='utf-8-sig')
+           marker='Bài học thực nghiệm 04/12/2026 — Khắc phục formatter trùng'
+           if marker not in old:p.write_text(old.rstrip()+'\n\n'+addition.strip()+'\n',encoding='utf-8')
+           after=p.read_text(encoding='utf-8')
+           for term in ['browser.reload','vnn_number','MD_00_DSDHJQGS.js','formatoptions']:
+            if term not in after:raise RuntimeError('LESSON_MISSING_'+term)
+           git('add','--',rel,cwd=root)
+           diff=git('diff','--cached','--name-only',cwd=root).splitlines()
+           if diff and diff!=[rel]:raise RuntimeError('UNEXPECTED_FILES')
+           if diff:
+            git('-c','user.name=AHL Automation','-c','user.email=automation@users.noreply.github.com','commit','-m','docs: record AHL formatter duplicate and UAT results',cwd=root)
+            git('push','origin','HEAD:refs/heads/dev',cwd=root)
+           print('LESSON_FILE_UPDATED=PASS')
+           print('AZURE_DEV_SHA='+git('rev-parse','HEAD',cwd=root))
+           print('MASTER_UNTOUCHED=YES WEB_CONFIG_UNTOUCHED=YES')
+          PY
