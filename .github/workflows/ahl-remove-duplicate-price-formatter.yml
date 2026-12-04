@@ -1,0 +1,67 @@
+name: AHL remove duplicate formatter in Azure dev order module
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ahl-remove-duplicate-price-formatter.yml']
+permissions:
+  contents: read
+jobs:
+  repair-dev:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Remove obsolete module formatter and syntax-check
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+        run: |
+          python3 - <<'PY'
+          import os,base64,subprocess,tempfile,pathlib
+          env=os.environ.copy()
+          env['AZURE_GIT_HEADER']='AUTHORIZATION: Basic '+base64.b64encode((':'+env['AZURE_DEVOPS_PAT']).encode()).decode()
+          def git(*args,cwd=None):
+              p=subprocess.run(['git','--config-env=http.extraheader=AZURE_GIT_HEADER',*args],cwd=cwd,env=env,capture_output=True,text=True,timeout=180)
+              if p.returncode: raise RuntimeError('GIT_'+args[0]+'_'+p.stderr[-400:])
+              return p.stdout.strip()
+          marker='// AHL price comparison formatter; used only by the two new ad_column fields.'
+          with tempfile.TemporaryDirectory() as td:
+              root=pathlib.Path(td)/'source'
+              git('clone','--depth=1','--branch','dev','--quiet','https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc',str(root))
+              rel='eman_ver3/js/Module_script/MD_00_DSDHJQGS.js'
+              p=root/rel
+              before=p.read_bytes()
+              if before[:2]!=bytes((255,254)):raise RuntimeError('UNEXPECTED_UTF16_ENCODING')
+              text=before.decode('utf-16')
+              if text.count(marker)==0:
+                  print('MODULE_DUPLICATE_ALREADY_REMOVED=YES')
+              elif text.count(marker)==1:
+                  pos=text.index(marker)
+                  duplicate=text[pos:]
+                  if (len(duplicate.splitlines())<20 or len(duplicate.splitlines())>65 or
+                      duplicate.count('function AHL_ANCO_PriceAlertFormatter(')!=1 or
+                      "replace(/</g, '&lt;')" not in duplicate or
+                      not duplicate.strip().endswith('}')):
+                      raise RuntimeError('MODULE_DUPLICATE_UNEXPECTED_SHAPE')
+                  updated=text[:pos].rstrip()+'\r\n'
+                  if 'AHL_ANCO_PriceAlertFormatter' in updated:raise RuntimeError('ADDITIONAL_MODULE_DECLARATION_FOUND')
+                  p.write_bytes(updated.encode('utf-16'))
+              else:raise RuntimeError('DUPLICATE_MARKER_NOT_UNIQUE')
+              shared=root/'eman_ver3/js/VNN_script/User_GridFormatter.js'
+              sharedText=shared.read_bytes().decode('utf-16')
+              if sharedText.count('function AHL_ANCO_PriceAlertFormatter(')!=1 or
+                 'String(vnn_number(value, options)).replace(/<[^>]*>/g, "")' not in sharedText):
+                  raise RuntimeError('SHARED_FORMATTER_NOT_CORRECT')
+              verify=pathlib.Path(td)/'check.js'
+              verify.write_text(p.read_bytes().decode('utf-16'),encoding='utf-8')
+              r=subprocess.run(['node','--check',str(verify)],capture_output=True,text=True)
+              if r.returncode:raise RuntimeError('MODULE_JS_INVALID_'+r.stderr[:350])
+              git('add','--',rel,cwd=root)
+              changed=git('diff','--cached','--name-only',cwd=root).splitlines()
+              if changed and changed!=[rel]:raise RuntimeError('UNEXPECTED_FILES')
+              if changed:
+                 git('-c','user.name=AHL Automation','-c','user.email=automation@users.noreply.github.com','commit','-m','fix: remove duplicate ANCO price formatter from order module',cwd=root)
+                 git('push','origin','HEAD:refs/heads/dev',cwd=root)
+              print('SHARED_FORMATTER_SINGLE_DEFINITION=PASS')
+              print('MODULE_JS_SYNTAX=PASS')
+              print('AZURE_DEV_SHA='+git('rev-parse','HEAD',cwd=root))
+              print('AZURE_MASTER_UNTOUCHED=YES WEB_CONFIG_UNTOUCHED=YES')
+          PY
