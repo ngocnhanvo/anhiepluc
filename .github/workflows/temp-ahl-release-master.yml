@@ -99,7 +99,10 @@ jobs:
               api=root/'eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx'
               receipt=root/'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx'
 
-              api_text=api.read_text(encoding='utf-8-sig')
+              api_has_bom=api.read_bytes().startswith(b'\xef\xbb\xbf')
+              with api.open('r',encoding='utf-8-sig',newline='') as fh:
+                  api_text=fh.read()
+              api_nl='\r\n' if '\r\n' in api_text else '\n'
               if 'AHL_EARLY_PRICE_V1' in api_text:
                   raise RuntimeError('API_EARLY_MARKER_ALREADY_PRESENT_REVIEW')
               api_old='                            c_dongdsdh.gianhap = Convert.ToDecimal(b["gianhap"]);'
@@ -121,9 +124,13 @@ jobs:
                             c_dongdsdh.chenhlechgia = c_dongdsdh.gianhap.GetValueOrDefault(0m) - ahlPrice;'''
               if api_text.count(api_old)!=1:
                   raise RuntimeError('API_ANCHOR_COUNT_'+str(api_text.count(api_old)))
-              api.write_text(api_text.replace(api_old,api_new,1),encoding='utf-8',newline='')
+              api_new=api_new.replace('\n',api_nl)
+              with api.open('w',encoding=('utf-8-sig' if api_has_bom else 'utf-8'),newline='') as fh:
+                  fh.write(api_text.replace(api_old,api_new,1))
 
-              receipt_text=receipt.read_text(encoding='utf-8-sig')
+              receipt_has_bom=receipt.read_bytes().startswith(b'\xef\xbb\xbf')
+              with receipt.open('r',encoding='utf-8-sig',newline='') as fh:
+                  receipt_text=fh.read()
               if 'AHL_PRICE_SNAPSHOT_RECEIVE_V1' in receipt_text:
                   raise RuntimeError('RECEIPT_SNAPSHOT_MARKER_ALREADY_PRESENT_REVIEW')
               # Match the three verified lines independently because the legacy file can
@@ -153,7 +160,18 @@ jobs:
                   indent+'}'+nl,
               ]
               lines[cidx:aidx+1]=replacement
-              receipt.write_text(''.join(lines),encoding='utf-8',newline='')
+              with receipt.open('w',encoding=('utf-8-sig' if receipt_has_bom else 'utf-8'),newline='') as fh:
+                  fh.write(''.join(lines))
+
+              changed_new=set(filter(None,git('diff','--name-only',dev,cwd=root).stdout.splitlines()))
+              expected_new={
+                  'eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx',
+                  'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx',
+              }
+              if changed_new != expected_new:
+                  raise RuntimeError('NEW_PATCH_FILE_SCOPE_'+repr(sorted(changed_new)))
+              numstat=git('diff','--numstat',dev,'--',*sorted(expected_new),cwd=root).stdout.strip()
+              print('NEW_PATCH_NUMSTAT='+numstat.replace('\n',' | '))
 
               # Static guards proven in clone UAT.
               api_after=api.read_text(encoding='utf-8')
