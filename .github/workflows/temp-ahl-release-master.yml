@@ -126,19 +126,34 @@ jobs:
               receipt_text=receipt.read_text(encoding='utf-8-sig')
               if 'AHL_PRICE_SNAPSHOT_RECEIVE_V1' in receipt_text:
                   raise RuntimeError('RECEIPT_SNAPSHOT_MARKER_ALREADY_PRESENT_REVIEW')
-              receipt_old='''                                    // AHL selling price for ANCO Trading; keep imported ANCO gianhap unchanged.
-                                    var gdcStr = string.Format(@"select isnull([dbo].[GET_GiaBanSPtheoNgay](N'{0}', N'{1}', N'{2}'),0)", dh.md_sanpham_id, "ANCOTRADING", dsdh1.ngaytao.Value.ToString("yyyy-MM-dd"));
-                                    dh.giadoichieu = (decimal?)Mbg.Data.SqlClient.SqlHelper.ExecuteScalar(gdcStr);'''
-              receipt_new='''                                    // AHL_PRICE_SNAPSHOT_RECEIVE_V1: preserve the AHL snapshot captured at import.
-                                    // Legacy NULL snapshots may be calculated once from the original order date.
-                                    if (!dh.giadoichieu.HasValue)
-                                    {
-                                        var gdcStr = string.Format(@"select isnull([dbo].[GET_GiaBanSPtheoNgay](N'{0}', N'{1}', N'{2}'),0)", dh.md_sanpham_id, "ANCOTRADING", dsdh1.ngaytao.Value.ToString("yyyy-MM-dd"));
-                                        dh.giadoichieu = (decimal?)Mbg.Data.SqlClient.SqlHelper.ExecuteScalar(gdcStr);
-                                    }'''
-              if receipt_text.count(receipt_old)!=1:
-                  raise RuntimeError('RECEIPT_ANCHOR_COUNT_'+str(receipt_text.count(receipt_old)))
-              receipt.write_text(receipt_text.replace(receipt_old,receipt_new,1),encoding='utf-8',newline='')
+              # Match the three verified lines independently because the legacy file can
+              # carry mixed line endings/whitespace around the comment.
+              receipt_comment='// AHL selling price for ANCO Trading; keep imported ANCO gianhap unchanged.'
+              receipt_gdc='var gdcStr = string.Format(@"select isnull([dbo].[GET_GiaBanSPtheoNgay](N\'{0}\', N\'{1}\', N\'{2}\'),0)", dh.md_sanpham_id, "ANCOTRADING", dsdh1.ngaytao.Value.ToString("yyyy-MM-dd"));'
+              receipt_assign='dh.giadoichieu = (decimal?)Mbg.Data.SqlClient.SqlHelper.ExecuteScalar(gdcStr);'
+              if receipt_text.count(receipt_comment)!=1:
+                  raise RuntimeError('RECEIPT_COMMENT_COUNT_'+str(receipt_text.count(receipt_comment)))
+              if receipt_text.count(receipt_gdc)!=1 or receipt_text.count(receipt_assign)!=1:
+                  raise RuntimeError('RECEIPT_PRICE_LINES_NOT_UNIQUE')
+              lines=receipt_text.splitlines(keepends=True)
+              gidx=next(i for i,line in enumerate(lines) if receipt_gdc in line)
+              aidx=next(i for i,line in enumerate(lines) if receipt_assign in line)
+              cidx=next(i for i,line in enumerate(lines) if receipt_comment in line)
+              if not (cidx+1==gidx and gidx+1==aidx):
+                  raise RuntimeError('RECEIPT_PRICE_LINES_NOT_ADJACENT')
+              indent=lines[gidx][:len(lines[gidx])-len(lines[gidx].lstrip(' \t'))]
+              nl='\r\n' if lines[gidx].endswith('\r\n') else '\n'
+              replacement=[
+                  indent+'// AHL_PRICE_SNAPSHOT_RECEIVE_V1: preserve the AHL snapshot captured at import.'+nl,
+                  indent+'// Legacy NULL snapshots may be calculated once from the original order date.'+nl,
+                  indent+'if (!dh.giadoichieu.HasValue)'+nl,
+                  indent+'{'+nl,
+                  indent+'    '+receipt_gdc+nl,
+                  indent+'    '+receipt_assign+nl,
+                  indent+'}'+nl,
+              ]
+              lines[cidx:aidx+1]=replacement
+              receipt.write_text(''.join(lines),encoding='utf-8',newline='')
 
               # Static guards proven in clone UAT.
               api_after=api.read_text(encoding='utf-8')
