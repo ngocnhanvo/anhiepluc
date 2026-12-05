@@ -18,22 +18,20 @@ jobs:
           set -euo pipefail
           auth=$(printf ':%s' "$AZURE_DEVOPS_PAT" | base64 -w0)
           export AZURE_GIT_HEADER="AUTHORIZATION: Basic $auth"
-          git --config-env=http.extraheader=AZURE_GIT_HEADER clone --quiet --no-checkout 'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc' src
-          cd src
-          git fetch --quiet origin master dev || true
+          remote='https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc'
+          mkdir src && cd src && git init -q
+          git remote add origin "$remote"
+          git --config-env=http.extraheader=AZURE_GIT_HEADER fetch --quiet --depth=80 origin master:refs/remotes/origin/master dev:refs/remotes/origin/dev
           master=$(git rev-parse origin/master)
+          dev=$(git rev-parse origin/dev)
           echo "AZURE_MASTER=$master"
-          if git show-ref --verify --quiet refs/remotes/origin/dev; then
-            dev=$(git rev-parse origin/dev)
-            echo "AZURE_DEV=$dev"
-            echo "MASTER_TO_DEV_FILES_BEGIN"
-            git diff --name-status "$master" "$dev"
-            echo "MASTER_TO_DEV_FILES_END"
-          else
-            echo "AZURE_DEV=MISSING"
-          fi
-          echo "MASTER_MARKERS_BEGIN"
-          git show "$master:eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx" | grep -n -E 'ANCOTRADING|GET_GiaBanSPtheoNgay|giadoichieu|chenhlechgia' | head -30 || true
-          git show "$master:eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx" | grep -n -E 'ANCOTRADING|GetValueOrDefault\(0\)|giadoichieu|chenhlechgia' | head -30 || true
-          echo "MASTER_MARKERS_END"
+          echo "AZURE_DEV=$dev"
+          echo "MASTER_TO_DEV_FILES_BEGIN"
+          git diff --name-status "$master" "$dev"
+          echo "MASTER_TO_DEV_FILES_END"
+          echo "MASTER_HAS_EARLY_API_MARKER=$(git show "$master:eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx" | grep -c AHL_EARLY_PRICE_V1 || true)"
+          echo "DEV_HAS_EARLY_API_MARKER=$(git show "$dev:eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx" | grep -c AHL_EARLY_PRICE_V1 || true)"
+          echo "DEV_SHARED_FORMATTER_COUNT=$(git show "$dev:eman_ver3/js/VNN_script/User_GridFormatter.js" | strings -el | grep -c 'function AHL_ANCO_PriceAlertFormatter' || true)"
+          echo "DEV_MODULE_FORMATTER_COUNT=$(git show "$dev:eman_ver3/js/Module_script/MD_00_DSDHJQGS.js" | strings -el | grep -c 'function AHL_ANCO_PriceAlertFormatter' || true)"
+          echo "WEB_CONFIG_DIFF_COUNT=$(git diff --name-only "$master" "$dev" -- eman_ver3/web.config | wc -l)"
           echo "READ_ONLY=PASS"
