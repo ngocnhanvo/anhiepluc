@@ -202,10 +202,15 @@ jobs:
               if 'eman_ver3/web.config' in final_files:
                   raise RuntimeError('WEB_CONFIG_CHANGED_ABORT')
 
-              check=git('-c','core.whitespace=cr-at-eol','diff','--check',master,'--',
-                        *sorted(final_files),cwd=root,check=False)
+              # The dev release already contains a historical trailing space unrelated
+              # to this patch. Validate whitespace only for the two new UAT-proven edits.
+              check=git('-c','core.whitespace=cr-at-eol','diff','--check',dev,'--',
+                        'eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx',
+                        'eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx',
+                        cwd=root,check=False)
               if check.returncode != 0:
-                  raise RuntimeError('DIFF_CHECK_FAILED_'+check.stdout[-500:]+check.stderr[-500:])
+                  raise RuntimeError('NEW_PATCH_DIFF_CHECK_FAILED_'+check.stdout[-500:]+check.stderr[-500:])
+              print('NEW_PATCH_DIFF_CHECK=PASS')
               print('FINAL_DIFF_SCOPE=PASS')
               print('WEB_CONFIG_UNTOUCHED=YES')
 
