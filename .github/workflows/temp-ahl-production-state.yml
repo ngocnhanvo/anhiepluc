@@ -11,27 +11,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Audit Azure master and dev read-only
+      - name: Inspect exact Azure dev price blocks read-only
         env:
           AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
         run: |
           set -euo pipefail
           auth=$(printf ':%s' "$AZURE_DEVOPS_PAT" | base64 -w0)
           export AZURE_GIT_HEADER="AUTHORIZATION: Basic $auth"
-          remote='https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc'
           mkdir src && cd src && git init -q
-          git remote add origin "$remote"
-          git --config-env=http.extraheader=AZURE_GIT_HEADER fetch --quiet --depth=80 origin master:refs/remotes/origin/master dev:refs/remotes/origin/dev
-          master=$(git rev-parse origin/master)
-          dev=$(git rev-parse origin/dev)
-          echo "AZURE_MASTER=$master"
-          echo "AZURE_DEV=$dev"
-          echo "MASTER_TO_DEV_FILES_BEGIN"
-          git diff --name-status "$master" "$dev"
-          echo "MASTER_TO_DEV_FILES_END"
-          echo "MASTER_HAS_EARLY_API_MARKER=$(git show "$master:eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx" | grep -c AHL_EARLY_PRICE_V1 || true)"
-          echo "DEV_HAS_EARLY_API_MARKER=$(git show "$dev:eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx" | grep -c AHL_EARLY_PRICE_V1 || true)"
-          echo "DEV_SHARED_FORMATTER_COUNT=$(git show "$dev:eman_ver3/js/VNN_script/User_GridFormatter.js" | strings -el | grep -c 'function AHL_ANCO_PriceAlertFormatter' || true)"
-          echo "DEV_MODULE_FORMATTER_COUNT=$(git show "$dev:eman_ver3/js/Module_script/MD_00_DSDHJQGS.js" | strings -el | grep -c 'function AHL_ANCO_PriceAlertFormatter' || true)"
-          echo "WEB_CONFIG_DIFF_COUNT=$(git diff --name-only "$master" "$dev" -- eman_ver3/web.config | wc -l)"
-          echo "READ_ONLY=PASS"
+          git remote add origin 'https://dev.azure.com/vongocnhancd10cntt2/AnHiepLuc/_git/AnHiepLuc'
+          git --config-env=http.extraheader=AZURE_GIT_HEADER fetch --quiet --depth=5 origin dev:refs/remotes/origin/dev master:refs/remotes/origin/master
+          echo "MASTER=$(git rev-parse origin/master)"
+          echo "DEV=$(git rev-parse origin/dev)"
+          echo 'RECEIPT_BLOCK_BEGIN'
+          git show origin/dev:eman_ver3/Controller/JQGridModify/JQGridMD_00_DSDHJQGSModify.ashx | sed -n '715,755p'
+          echo 'RECEIPT_BLOCK_END'
+          echo 'API_BLOCK_BEGIN'
+          git show origin/dev:eman_ver3/Controller/PublicFunction/API_GuiNhanDonHang.ashx | sed -n '210,240p'
+          echo 'API_BLOCK_END'
